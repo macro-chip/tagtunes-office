@@ -14,13 +14,13 @@ function reply(text: string, opts: { public?: boolean; blocks?: unknown[] } = {}
 
 const HELP = [
   "*Office Jukebox*",
-  "`/queue <song title and artist>` — search and queue a song",
+  "`/jukebox <song title and artist>` — search and queue a song",
 ].join("\n");
 
 const ADMIN_HELP = [
-  "`/queue skip` — skip the current song",
-  "`/queue timeout @person [minutes]` — block someone from queueing (default 60, max 1440) and remove their waiting songs",
-  "`/queue untimeout @person` — lift a timeout",
+  "`/jukebox skip` — skip the current song",
+  "`/jukebox timeout @person [minutes]` — block someone from queueing (default 60, max 1440) and remove their waiting songs",
+  "`/jukebox untimeout @person` — lift a timeout",
 ].join("\n");
 
 const MENTION = /<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/;
@@ -41,7 +41,7 @@ async function handleAdmin(text: string, adminId: string): Promise<NextResponse 
   if (lower.startsWith("timeout")) {
     const m = text.match(MENTION);
     if (!m) {
-      return reply("Mention the person to time out, e.g. `/queue timeout @name 30`. Pick them from Slack's suggestion list.");
+      return reply("Mention the person to time out, e.g. `/jukebox timeout @name 30`. Pick them from Slack's suggestion list.");
     }
     const target = m[1];
     const minutesText = text.replace(MENTION, "").match(/\d+/)?.[0];
@@ -65,7 +65,7 @@ async function handleAdmin(text: string, adminId: string): Promise<NextResponse 
 
   if (lower.startsWith("untimeout")) {
     const m = text.match(MENTION);
-    if (!m) return reply("Mention the person, e.g. `/queue untimeout @name`.");
+    if (!m) return reply("Mention the person, e.g. `/jukebox untimeout @name`.");
     const lifted = await liftTimeout(`slack:${m[1]}`);
     return lifted
       ? reply(`✅ <@${m[1]}> can queue songs again.`, { public: true })
@@ -75,7 +75,7 @@ async function handleAdmin(text: string, adminId: string): Promise<NextResponse 
   return null;
 }
 
-// POST /api/slack/command — handles `/queue ...`
+// POST /api/slack/command — handles `/jukebox ...`
 export async function POST(req: NextRequest) {
   const raw = await req.text();
   if (!verifySlackRequest(req.headers, raw)) {
@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
   // Keep the music chatter in one channel.
   const allowed = process.env.SLACK_ALLOWED_CHANNEL_ID;
   if (allowed && channelId !== allowed) {
-    return reply("Please use `/queue` in the office music channel so everyone can see what's queued.");
+    return reply("Please use `/jukebox` in the office music channel so everyone can see what's queued.");
   }
 
   if (!text || text.toLowerCase() === "help") {

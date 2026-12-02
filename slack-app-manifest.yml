@@ -7,7 +7,7 @@ features:
     display_name: Office Jukebox
     always_online: false
   slash_commands:
-    - command: /queue
+    - command: /jukebox
       url: https://tagtunes-office.vercel.app/api/slack/command
       description: Queue a song on the office speaker
       usage_hint: song title and artist

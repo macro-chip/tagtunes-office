@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   try {
     track = JSON.parse(action.value);
   } catch {
-    await respond(responseUrl, { replace_original: true, text: "Something went wrong with that button. Try `/queue` again." });
+    await respond(responseUrl, { replace_original: true, text: "Something went wrong with that button. Try `/jukebox` again." });
     return new NextResponse(null, { status: 200 });
   }
 

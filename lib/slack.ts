@@ -2,7 +2,8 @@ import crypto from "crypto";
 
 // Verifies Slack's request signature (https://api.slack.com/authentication/verifying-requests-from-slack).
 export function verifySlackRequest(headers: Headers, rawBody: string): boolean {
-  const secret = process.env.SLACK_SIGNING_SECRET;
+  // trim: a pasted secret can carry a stray space or newline
+  const secret = process.env.SLACK_SIGNING_SECRET?.trim();
   const timestamp = headers.get("x-slack-request-timestamp");
   const signature = headers.get("x-slack-signature");
   if (!secret || !timestamp || !signature) return false;
