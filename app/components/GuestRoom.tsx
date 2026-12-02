@@ -4,6 +4,7 @@ import { useState } from "react";
 import { QueueItem } from "@/types/queue";
 import SongSearch from "@/app/components/SongSearch";
 import QueueList from "@/app/components/QueueList";
+import NowPlaying from "@/app/components/NowPlaying";
 
 type Props = {
   roomCode: string | null;
@@ -78,6 +79,8 @@ export default function GuestRoom({ roomCode, queue, hostName }: Props) {
         {activeTab === "search" && roomCode && <SongSearch roomId={roomCode} addedBy={guestName} />}
 
         {activeTab === "queue" && (
+          <>
+          <NowPlaying roomCode={roomCode ?? ""} />
           <QueueList
             queue={queue}
             rowAction={(item) => (
@@ -96,6 +99,7 @@ export default function GuestRoom({ roomCode, queue, hostName }: Props) {
               </button>
             )}
           />
+          </>
         )}
       </div>
     </div>

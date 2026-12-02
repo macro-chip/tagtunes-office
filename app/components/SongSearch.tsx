@@ -10,6 +10,16 @@ export type SearchTrack = {
   album: { images: Array<{ url: string }> };
 };
 
+// Stable per-device id so the per-person limit can't be dodged by renaming yourself.
+function getClientId(): string {
+  let id = localStorage.getItem("tagtunes_client_id");
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem("tagtunes_client_id", id);
+  }
+  return id;
+}
+
 type Props = {
   roomId: string;
   addedBy?: string;
@@ -20,6 +30,7 @@ export default function SongSearch({ roomId, addedBy = "Guest" }: Props) {
   const [searchResults, setSearchResults] = useState<SearchTrack[]>([]);
   const [searching, setSearching] = useState(false);
   const [addingId, setAddingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
 
   async function handleSearch(query: string) {
     setSearchQuery(query);
@@ -37,7 +48,8 @@ export default function SongSearch({ roomId, addedBy = "Guest" }: Props) {
 
   async function handleAdd(track: SearchTrack) {
     setAddingId(track.id);
-    await fetch("/api/queue", {
+    setNotice(null);
+    const res = await fetch("/api/queue", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -46,9 +58,16 @@ export default function SongSearch({ roomId, addedBy = "Guest" }: Props) {
         track_name: track.name,
         artist: track.artists.map(a => a.name).join(", "),
         added_by: addedBy,
-        album_image: track.album.images[0].url,
+        added_by_id: getClientId(),
+        album_image: track.album.images[0]?.url ?? null,
       }),
     });
+    if (res.ok) {
+      setNotice({ text: `Added "${track.name}" to the queue`, ok: true });
+    } else {
+      const body = await res.json().catch(() => null);
+      setNotice({ text: body?.error ?? "Couldn't add that song. Try again.", ok: false });
+    }
     setAddingId(null);
   }
 
@@ -60,6 +79,11 @@ export default function SongSearch({ roomId, addedBy = "Guest" }: Props) {
         onChange={(e) => handleSearch(e.target.value)}
         className="w-full bg-zinc-900 border border-zinc-700 rounded-full px-5 py-3 text-sm outline-none focus:border-green-500 mb-4"
       />
+      {notice && (
+        <p className={`text-sm text-center pb-3 ${notice.ok ? "text-green-500" : "text-red-400"}`}>
+          {notice.text}
+        </p>
+      )}
       {searching && (
         <p className="text-zinc-500 text-sm text-center py-4">Searching…</p>
       )}

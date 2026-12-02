@@ -41,7 +41,7 @@ export const authOptions: NextAuthOptions = {
       clientSecret: process.env.SPOTIFY_CLIENT_SECRET!,
       authorization: {
         params: {
-          scope: "streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state",
+          scope: "streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state playlist-read-private playlist-read-collaborative",
         },
       },
     }),

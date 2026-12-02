@@ -1,5 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { addTrackToQueue } from "@/lib/queue";
+import { tick } from "@/lib/playback";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -29,34 +33,32 @@ export async function GET(req: NextRequest) {
 
 // POST /api/queue — add a song
 export async function POST(req: NextRequest) {
-  const { room_id, track_uri, track_name, artist, added_by, album_image} = await req.json();
+  const { room_id, track_uri, track_name, artist, added_by, added_by_id, album_image } = await req.json();
 
   if (!room_id || !track_uri || !track_name || !artist) {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
   }
 
-  // Get current max position
-  const { data: maxRow } = await supabase
-    .from("queue_items")
-    .select("position")
-    .eq("room_id", room_id)
-    .order("position", { ascending: false })
-    .limit(1)
-    .single();
+  const session = await getServerSession(authOptions);
 
-  const position = (maxRow?.position ?? 0) + 1000;
+  // Limit + duplicate checks live in addTrackToQueue (the host is exempt from the limit).
+  const result = await addTrackToQueue({
+    roomId: room_id,
+    trackUri: track_uri,
+    trackName: track_name,
+    artist,
+    albumImage: album_image,
+    addedBy: added_by,
+    addedById: added_by_id ?? `name:${added_by || "Guest"}`,
+    requesterSpotifyId: session?.user?.spotifyId,
+  });
 
-  const { data, error } = await supabase
-    .from("queue_items")
-    .insert({ room_id, track_uri, track_name, artist, added_by, position, album_image })
-    .select()
-    .single();
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!result.ok) {
+    return NextResponse.json({ error: result.message, reason: result.reason }, { status: result.status });
   }
 
-  return NextResponse.json(data, { status: 201 });
+  after(() => tick(room_id));
+  return NextResponse.json(result.item, { status: 201 });
 }
 
 // PATCH /api/queue — reorder a song (fractional indexing)
@@ -86,6 +88,21 @@ export async function PATCH(req: NextRequest) {
     newPosition = (above_position + below_position) / 2;
   }
 
+  // A song that starts playing goes to the end of the position range, so played songs stay in play order.
+  if (new_played === true && newPosition === undefined) {
+    const { data: item } = await supabase.from("queue_items").select("room_id").eq("id", id).maybeSingle();
+    if (item) {
+      const { data: top } = await supabase
+        .from("queue_items")
+        .select("position")
+        .eq("room_id", item.room_id)
+        .order("position", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      newPosition = (top?.position ?? 0) + 1000;
+    }
+  }
+
   const updateJson = {
     ...(new_votes !== undefined && { votes: new_votes}),
     ...(newPosition !== undefined && { position: newPosition }),
@@ -106,12 +123,48 @@ export async function PATCH(req: NextRequest) {
   return NextResponse.json(data);
 }
 
-// DELETE /api/queue?id=<uuid> — remove a song
+// DELETE /api/queue?id=<uuid> — remove a song (host only)
 export async function DELETE(req: NextRequest) {
+  // DELETE /api/queue?room_id=<code> — reset: remove every song in the room (host only)
+  const roomToReset = req.nextUrl.searchParams.get("room_id");
+  if (roomToReset) {
+    const hostSession = await getServerSession(authOptions);
+    if (!hostSession?.user?.spotifyId) {
+      return NextResponse.json({ error: "Only the host can reset the queue" }, { status: 401 });
+    }
+    const { data: targetRoom } = await supabase
+      .from("rooms")
+      .select("host_id")
+      .eq("id", roomToReset)
+      .maybeSingle();
+    if (!targetRoom || targetRoom.host_id !== hostSession.user.spotifyId) {
+      return NextResponse.json({ error: "Only the host can reset the queue" }, { status: 403 });
+    }
+    const { error: resetError } = await supabase.from("queue_items").delete().eq("room_id", roomToReset);
+    if (resetError) {
+      return NextResponse.json({ error: resetError.message }, { status: 500 });
+    }
+    return NextResponse.json({ success: true });
+  }
+
   const id = req.nextUrl.searchParams.get("id");
 
   if (!id) {
     return NextResponse.json({ error: "Missing item id" }, { status: 400 });
+  }
+
+  const session = await getServerSession(authOptions);
+  if (!session?.user?.spotifyId) {
+    return NextResponse.json({ error: "Only the host can remove songs" }, { status: 401 });
+  }
+
+  const { data: item } = await supabase.from("queue_items").select("room_id").eq("id", id).maybeSingle();
+  const { data: room } = item
+    ? await supabase.from("rooms").select("host_id").eq("id", item.room_id).maybeSingle()
+    : { data: null };
+
+  if (!room || room.host_id !== session.user.spotifyId) {
+    return NextResponse.json({ error: "Only the host can remove songs" }, { status: 403 });
   }
 
   const { error } = await supabase
