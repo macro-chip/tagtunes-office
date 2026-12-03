@@ -12,7 +12,6 @@ const geistSans = Geist({
 const bricolage = Bricolage_Grotesque({
   variable: "--font-bricolage",
   subsets: ["latin"],
-  weight: ["500", "700", "800"],
 });
 
 const geistMono = Geist_Mono({
