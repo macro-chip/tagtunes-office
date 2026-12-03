@@ -5,6 +5,7 @@ export type QueueItem = {
   track_name: string;
   artist: string;
   added_by: string;
+  added_by_id?: string | null;
   position: number;
   played: boolean;
   votes: number;

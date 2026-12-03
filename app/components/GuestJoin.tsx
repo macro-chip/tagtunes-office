@@ -13,7 +13,7 @@ export default function GuestJoin({ onJoinAction }: Props) {
     <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-6">
       <div className="w-full max-w-sm text-center">
         <h1 className="text-4xl font-bold tracking-tight mb-2">Join a room</h1>
-        <p className="text-zinc-400 mb-8">Enter the room code from your host</p>
+        <p className="text-zinc-400 mb-8">Enter the office room code</p>
         <input
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase())}
@@ -29,7 +29,7 @@ export default function GuestJoin({ onJoinAction }: Props) {
               alert("Room not found. Check the code and try again.");
             }
           }}
-          disabled={code.length < 6 || code.length > 6}
+          disabled={code.length < 4}
           className="w-full bg-green-500 hover:bg-green-400 disabled:opacity-40 transition text-black font-bold py-4 rounded-full text-base"
         >
           Join Room

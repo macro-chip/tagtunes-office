@@ -1,0 +1,27 @@
+# Slack: api.slack.com/apps -> Create New App -> From a manifest -> paste this file.
+display_information:
+  name: Office Jukebox
+  description: Queue songs on the office speaker
+features:
+  bot_user:
+    display_name: Office Jukebox
+    always_online: false
+  slash_commands:
+    - command: /jukebox
+      url: https://tagtunes-office.vercel.app/api/slack/command
+      description: Queue a song on the office speaker
+      usage_hint: song title and artist
+      should_escape: true
+oauth_config:
+  redirect_urls:
+    - https://tagtunes-office.vercel.app/api/auth/callback/slack
+  scopes:
+    bot:
+      - commands
+settings:
+  interactivity:
+    is_enabled: true
+    request_url: https://tagtunes-office.vercel.app/api/slack/interactions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

@@ -67,3 +67,16 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.queue_items TO service_role;
 CREATE POLICY "public read queue_items" ON queue_items FOR SELECT USING (true);
 ```
 
+
+---
+
+## Office jukebox additions (MacroActive fork)
+
+- **Permanent room:** set `OFFICE_ROOM_CODE` (e.g. `AUCKLAND`) and the join link is always `/<code>`. The host logs in once from the home page; the room then persists.
+- **Per-person limit:** each person (Slack user or device) can have `max_per_user` songs waiting at once (default 3, host-adjustable in Settings). The same song can't be queued twice. The host is exempt.
+- **Fill playlist:** the host sets a Spotify playlist in Settings; it plays shuffled whenever the queue is empty. The host must log in again after this feature is deployed so Spotify grants playlist access.
+- **Reset queue:** host-only button on the Queue tab clears every song.
+- **Slack `/jukebox <song>`:** shows 5 results with buttons; the pick is queued and announced in the channel. Create the app from `slack-app-manifest.yml`, then set `SLACK_SIGNING_SECRET`.
+- Search uses an app-level Spotify token, so it doesn't break when the host's own token expires.
+- Run `supabase/migrations/*.sql` in the Supabase SQL editor before deploying.
+- **Guest sign-in (required):** guests must sign in before they can search, queue or vote, with Slack ("Sign in with Slack", limited to the workspace in `SLACK_TEAM_ID`). Their name and identity come from the login, never from the request. A Slack sign-in uses the same user id as the `/jukebox` command, so limits and timeouts apply the same everywhere. Add `https://<your-host>/api/auth/callback/slack` as a redirect URL in the Slack app.

@@ -15,7 +15,7 @@ export default function Home() {
   const router = useRouter();
 
   const handleHost = async () => {
-    if (session) {
+    if (session?.user?.spotifyId) {
       const r = await fetch("/api/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -38,7 +38,7 @@ export default function Home() {
     <Landing
       onHostAction={handleHost}
       onGuestAction={() => setView("guest-join")}
-      hostName={session?.user?.name ?? null}
+      hostName={session?.user?.spotifyId ? (session.user.name ?? undefined) : undefined}
     />
   );
 }
