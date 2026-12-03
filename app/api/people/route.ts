@@ -26,8 +26,16 @@ export async function GET() {
     .order("at", { ascending: true })
     .limit(5000);
   for (const r of log ?? []) names.set(r.user_id, r.user_name);
-  const { data: waiting } = await supabaseAdmin.from("queue_items").select("added_by_id, added_by").not("added_by_id", "is", null);
-  for (const r of waiting ?? []) if (!names.has(r.added_by_id)) names.set(r.added_by_id, r.added_by);
+  const { data: waiting } = await supabaseAdmin
+    .from("queue_items")
+    .select("added_by_id, added_by")
+    .eq("played", false)
+    .not("added_by_id", "is", null);
+  const waitingCount = new Map<string, number>();
+  for (const r of waiting ?? []) {
+    if (!names.has(r.added_by_id)) names.set(r.added_by_id, r.added_by);
+    waitingCount.set(r.added_by_id, (waitingCount.get(r.added_by_id) ?? 0) + 1);
+  }
 
   const { data: blocks } = await supabaseAdmin.from("blocked_users").select("user_id, until, permanent");
   const { data: limits } = await supabaseAdmin.from("user_limits").select("user_id, max_per_user");
@@ -49,6 +57,7 @@ export async function GET() {
       name: names.get(id) ?? id.replace(/^slack:/, ""),
       blocked: block.has(id) ? { until: block.get(id)!.until, permanent: !!block.get(id)!.permanent } : null,
       limit: limit.get(id) ?? null,
+      waiting: waitingCount.get(id) ?? 0,
       admin: dbAdmins.has(id) || permanent.has(id),
       permanentAdmin: permanent.has(id),
     }))

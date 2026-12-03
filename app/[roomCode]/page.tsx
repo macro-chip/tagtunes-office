@@ -84,5 +84,5 @@ export default function RoomPage() {
     return <HostRoom roomCode={roomCode} queue={queue} hostName={session?.user?.name ?? undefined} />;
   }
 
-  return <GuestRoom roomCode={roomCode} queue={queue} hostName={session?.user?.name ?? undefined} />;
+  return <GuestRoom roomCode={roomCode} queue={queue} />;
 }

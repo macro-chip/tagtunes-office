@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Bricolage_Grotesque, Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Providers from "@/app/components/Providers";
 import Script from "next/script";
@@ -9,17 +9,25 @@ const geistSans = Geist({
   subsets: ["latin"],
 });
 
+const bricolage = Bricolage_Grotesque({
+  variable: "--font-bricolage",
+  subsets: ["latin"],
+  weight: ["500", "700", "800"],
+});
+
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
-  title: "TagTunes",
-  description:
-    "A browser-based collaborative music queue app where a " +
-    "Spotify Premium host creates a room, shares a link, and " +
-    "lets anyone join to search and add songs — no account required for guests.",
+  title: "Office Jukebox",
+  description: "Queue songs for the office speaker and vote on what's playing.",
+};
+
+export const viewport = {
+  themeColor: "#09090b",
+  viewportFit: "cover" as const,
 };
 
 export default function RootLayout({
@@ -30,10 +38,10 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${bricolage.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <Providers children={children}/>
+        <Providers>{children}</Providers>
         <Script src="https://sdk.scdn.co/spotify-player.js" strategy="beforeInteractive" />
       </body>
     </html>
