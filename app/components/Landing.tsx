@@ -1,34 +1,36 @@
 "use client";
 
+import GuestJoin from "@/app/components/GuestJoin";
+
 type Props = {
   onHostAction: () => void;
-  onGuestAction: () => void;
+  onJoinAction: (code: string) => void;
   hostName: string | undefined;
 };
 
-export default function Landing({ onHostAction, onGuestAction, hostName }: Props) {
+export default function Landing({ onHostAction, onJoinAction, hostName }: Props) {
   return (
-    <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-6">
-      <div className="w-full max-w-sm text-center">
-        <div className="text-5xl mb-6">🎵</div>
-        <h1 className="text-4xl font-bold tracking-tight mb-2">TagTunes</h1>
-        <p className="text-zinc-400 mb-10">
-          Host a room. Let your guests pick the music.
-        </p>
-        <p className="text-zinc-600 text-sm">Spotify Premium required to host</p>
-        <button
-          onClick={onHostAction}
-          className="w-full bg-green-500 hover:bg-green-400 transition text-black font-bold py-4 rounded-full text-base mb-4"
-        >
-          {hostName ? `Host as ${hostName}` : "Login with Spotify"}
-        </button>
-        <button
-          onClick={onGuestAction}
-          className="w-full bg-zinc-800 hover:bg-zinc-700 transition text-white font-bold py-4 rounded-full text-base"
-        >
-          Join a Room
-        </button>
+    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-7 px-6 pb-10 pt-12 sm:justify-center">
+      <div className="flex flex-col gap-3">
+        <span className="flex items-center gap-2 text-sm text-zinc-400">
+          <span className="h-2.5 w-2.5 rounded-full bg-accent-fg" aria-hidden="true" />
+          Office Jukebox
+        </span>
+        <h1 className="font-display text-[44px] font-extrabold leading-none tracking-[-0.03em]">Pick the next song.</h1>
+        <p className="text-base leading-relaxed text-zinc-400">Queue songs for the office speaker and vote on what&apos;s playing.</p>
       </div>
-    </div>
+
+      <div className="flex-1 sm:hidden" />
+
+      <GuestJoin onJoinAction={onJoinAction} />
+
+      <button
+        onClick={onHostAction}
+        className="flex h-[52px] items-center justify-center gap-2 rounded-[14px] border border-line text-[15px] font-medium transition hover:bg-raised"
+      >
+        {hostName ? `Host as ${hostName}` : "Host a room"}
+        {!hostName && <span className="text-zinc-400">· log in with Spotify</span>}
+      </button>
+    </main>
   );
 }

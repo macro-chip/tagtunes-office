@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { QueueItem } from "@/types/queue";
+import { orderUpcoming } from "@/lib/order";
 
 export interface SpotifyPlayerState {
   deviceReady: boolean;
@@ -44,6 +45,8 @@ export function useSpotifyPlayer(queue: QueueItem[]): SpotifyPlayerState & Spoti
   const currentTrackRef = useRef<Spotify.Track | null>(null);
   const positionRef = useRef(0);
   const isPlayingRef = useRef(false);
+  const fallbackRef = useRef<{ id: string; uris: string[] } | null>(null);
+  const recentFallbackRef = useRef<string[]>([]);
 
   useEffect(() => { queueRef.current = queue; }, [queue]);
 
@@ -111,12 +114,68 @@ export function useSpotifyPlayer(queue: QueueItem[]): SpotifyPlayerState & Spoti
     return () => clearInterval(interval);
   }, [duration]);
 
+  function getRoomCode() {
+    return decodeURIComponent(window.location.pathname.split("/").pop() ?? "").toUpperCase();
+  }
+
+  // Loads the room's fill playlist (cached) and returns a random track we haven't just played.
+  async function pickFallbackUri(roomCode: string): Promise<string | null> {
+    const roomRes = await fetch(`/api/rooms?code=${roomCode}`);
+    const room = await roomRes.json();
+    const playlistId: string | null = room?.fallback_playlist_id ?? null;
+    if (!playlistId || !accessTokenRef.current) return null;
+
+    if (fallbackRef.current?.id !== playlistId) {
+      const uris: string[] = [];
+      let url: string | null =
+        `https://api.spotify.com/v1/playlists/${playlistId}/tracks?limit=100&fields=next,items(is_local,track(uri,type))`;
+      for (let page = 0; url && page < 5; page++) {
+        const res: Response = await fetch(url, {
+          headers: { Authorization: `Bearer ${accessTokenRef.current}` },
+        });
+        if (!res.ok) break;
+        const data = await res.json();
+        for (const it of data.items ?? []) {
+          if (!it.is_local && it.track?.type === "track" && it.track.uri) uris.push(it.track.uri);
+        }
+        url = data.next;
+      }
+      fallbackRef.current = { id: playlistId, uris };
+    }
+
+    const { uris } = fallbackRef.current;
+    if (uris.length === 0) return null;
+
+    // Avoid repeating the last ~10 songs (or half the playlist if it's small).
+    const avoid = new Set(recentFallbackRef.current);
+    const fresh = uris.filter((u) => !avoid.has(u));
+    const pool = fresh.length > 0 ? fresh : uris;
+    const choice = pool[Math.floor(Math.random() * pool.length)];
+    recentFallbackRef.current = [...recentFallbackRef.current, choice].slice(-Math.min(10, Math.floor(uris.length / 2)));
+    return choice;
+  }
+
   async function playNextTrack() {
-    const roomCode = window.location.pathname.split("/").pop();
+    const roomCode = getRoomCode();
     const res = await fetch(`/api/queue?room_id=${roomCode}`);
     const fullQueue: QueueItem[] = await res.json();
-    const next = fullQueue.find((item) => !item.played);
-    if (!next || !deviceIdRef.current || !accessTokenRef.current) return;
+    const next = orderUpcoming(fullQueue)[0];
+    if (!deviceIdRef.current || !accessTokenRef.current) return;
+
+    if (!next) {
+      // Queue is empty: fill the gap from the host's playlist, if one is set.
+      const uri = await pickFallbackUri(roomCode);
+      if (!uri) return;
+      await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${deviceIdRef.current}`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessTokenRef.current}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ uris: [uri] }),
+      });
+      return;
+    }
 
     await fetch("/api/queue", {
       method: "PATCH",
@@ -158,7 +217,7 @@ export function useSpotifyPlayer(queue: QueueItem[]): SpotifyPlayerState & Spoti
   async function previous() {
     if (!deviceIdRef.current || !accessTokenRef.current) return;
 
-    const roomCode = window.location.pathname.split("/").pop();
+    const roomCode = getRoomCode();
     const res = await fetch(`/api/queue?room_id=${roomCode}`);
     const fullQueue: QueueItem[] = await res.json();
 

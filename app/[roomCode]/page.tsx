@@ -7,6 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 import HostRoom from "@/app/components/HostRoom";
 import GuestRoom from "@/app/components/GuestRoom";
 import { QueueItem } from "@/types/queue";
+import { arrangeQueue } from "@/lib/order";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -16,7 +17,8 @@ const supabase = createClient(
 type RoomStatus = "loading" | "host" | "guest" | "not-found";
 
 export default function RoomPage() {
-  const { roomCode } = useParams<{ roomCode: string }>();
+  const { roomCode: rawRoomCode } = useParams<{ roomCode: string }>();
+  const roomCode = decodeURIComponent(rawRoomCode).toUpperCase();
   const { data: session, status } = useSession();
   const [roomStatus, setRoomStatus] = useState<RoomStatus>("loading");
   const [queue, setQueue] = useState<QueueItem[]>([]);
@@ -40,14 +42,14 @@ export default function RoomPage() {
   useEffect(() => {
     if (roomStatus === "loading" || roomStatus === "not-found") return;
 
-    fetch(`/api/queue?room_id=${roomCode}`).then(r => r.json()).then(setQueue);
+    fetch(`/api/queue?room_id=${roomCode}`).then(r => r.json()).then((q) => setQueue(arrangeQueue(q)));
 
     const channel = supabase
       .channel(`queue_${roomCode}`)
       .on("postgres_changes",
         { event: "*", schema: "public", table: "queue_items" },
         () => {
-          fetch(`/api/queue?room_id=${roomCode}`).then(r => r.json()).then(setQueue);
+          fetch(`/api/queue?room_id=${roomCode}`).then(r => r.json()).then((q) => setQueue(arrangeQueue(q)));
         }
       )
       .subscribe();
@@ -82,5 +84,5 @@ export default function RoomPage() {
     return <HostRoom roomCode={roomCode} queue={queue} hostName={session?.user?.name ?? undefined} />;
   }
 
-  return <GuestRoom roomCode={roomCode} queue={queue} hostName={session?.user?.name ?? undefined} />;
+  return <GuestRoom roomCode={roomCode} queue={queue} />;
 }
