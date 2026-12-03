@@ -10,7 +10,8 @@ const card = "flex flex-col gap-2.5 rounded-[20px] border border-white/[0.08] bg
 export default function HostSettings({ roomCode }: Props) {
   const [playlist, setPlaylist] = useState("");
   const [maxPerUser, setMaxPerUser] = useState(10);
-  const [saving, setSaving] = useState<"playlist" | "limit" | null>(null);
+  const [saving, setSaving] = useState<"playlist" | "limit" | "hours" | null>(null);
+  const [hours, setHours] = useState({ enabled: true, start: "08:30", end: "17:30", days: [1, 2, 3, 4, 5] });
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
 
   useEffect(() => {
@@ -20,16 +21,28 @@ export default function HostSettings({ roomCode }: Props) {
       .then((room) => {
         if (room.fallback_playlist_id) setPlaylist(`spotify:playlist:${room.fallback_playlist_id}`);
         if (room.max_per_user) setMaxPerUser(room.max_per_user);
+        setHours({
+          enabled: room.hours_enabled ?? true,
+          start: room.hours_start ?? "08:30",
+          end: room.hours_end ?? "17:30",
+          days: room.hours_days ?? [1, 2, 3, 4, 5],
+        });
       });
   }, [roomCode]);
 
-  async function save(which: "playlist" | "limit") {
+  async function save(which: "playlist" | "limit" | "hours") {
     setSaving(which);
     setMessage(null);
     const res = await fetch("/api/rooms", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(which === "playlist" ? { fallback_playlist_id: playlist } : { max_per_user: maxPerUser }),
+      body: JSON.stringify(
+        which === "playlist"
+          ? { fallback_playlist_id: playlist }
+          : which === "limit"
+            ? { max_per_user: maxPerUser }
+            : { hours_enabled: hours.enabled, hours_start: hours.start, hours_end: hours.end, hours_days: hours.days }
+      ),
     });
     const body = await res.json().catch(() => null);
     if (res.ok) {
@@ -75,6 +88,58 @@ export default function HostSettings({ roomCode }: Props) {
             {saving === "limit" ? "Saving…" : "Save"}
           </button>
         </div>
+      </section>
+
+      <section className={card}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-base font-semibold">Office hours</h3>
+            <p className="text-sm leading-snug text-zinc-400">
+              Outside these times (New Zealand time) the jukebox switches itself off and your Spotify goes back to normal. Turning it on by hand after hours works for 2 hours.
+            </p>
+          </div>
+          <button
+            role="switch"
+            aria-checked={hours.enabled}
+            aria-label="Use office hours"
+            onClick={() => setHours((h) => ({ ...h, enabled: !h.enabled }))}
+            className={`relative h-8 w-14 shrink-0 rounded-full transition ${hours.enabled ? "bg-accent" : "bg-line"}`}
+          >
+            <span className={`absolute top-1 h-6 w-6 rounded-full bg-white transition-all ${hours.enabled ? "left-7" : "left-1"}`} />
+          </button>
+        </div>
+        {hours.enabled && (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1 text-sm text-zinc-400">
+                From
+                <input type="time" value={hours.start} onChange={(e) => setHours((h) => ({ ...h, start: e.target.value }))} className="h-12 rounded-xl border border-line bg-bg px-3 font-mono text-base text-zinc-100" />
+              </label>
+              <label className="flex flex-col gap-1 text-sm text-zinc-400">
+                Until
+                <input type="time" value={hours.end} onChange={(e) => setHours((h) => ({ ...h, end: e.target.value }))} className="h-12 rounded-xl border border-line bg-bg px-3 font-mono text-base text-zinc-100" />
+              </label>
+            </div>
+            <div className="flex gap-1.5" role="group" aria-label="Days the jukebox runs">
+              {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((label, d) => {
+                const on = hours.days.includes(d);
+                return (
+                  <button
+                    key={label}
+                    aria-pressed={on}
+                    onClick={() => setHours((h) => ({ ...h, days: on ? h.days.filter((x) => x !== d) : [...h.days, d] }))}
+                    className={`h-11 flex-1 rounded-xl text-sm font-semibold transition ${on ? "bg-accent text-[#052e16]" : "bg-raised text-zinc-400"}`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+        <button onClick={() => save("hours")} disabled={saving !== null} className="h-12 rounded-xl bg-accent text-[15px] font-semibold text-[#052e16] transition hover:bg-accent-fg disabled:opacity-50">
+          {saving === "hours" ? "Saving…" : "Save office hours"}
+        </button>
       </section>
 
       {message && <p role="status" className={`px-1 text-sm ${message.ok ? "text-accent-fg" : "text-danger-fg"}`}>{message.text}</p>}

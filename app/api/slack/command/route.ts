@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifySlackRequest } from "@/lib/slack";
 import { searchTracks } from "@/lib/spotify";
-import { banUser, formatTime, getOfficeRoom, liftTimeout, setUserLimit, timeoutUser } from "@/lib/queue";
+import { banUser, formatTime, getOfficeRoom, liftTimeout, removeOwnSong, setUserLimit, timeoutUser } from "@/lib/queue";
 import { skipCurrent, tick } from "@/lib/playback";
 import { getJukebox, pauseIfOnSpeaker, turnOff, turnOn } from "@/lib/jukebox";
-import { castVote, targetForCurrent } from "@/lib/votes";
+import { castVote, tally, targetForCurrent } from "@/lib/votes";
 import { getAdminIds } from "@/lib/admins";
+import { getNowPlaying } from "@/lib/nowPlaying";
+import { orderUpcoming } from "@/lib/order";
+import { supabaseAdmin } from "@/lib/supabase";
+import { describeHours, hoursFromRow } from "@/lib/hours";
+import type { QueueItem } from "@/types/queue";
 
 function reply(text: string, opts: { public?: boolean; blocks?: unknown[] } = {}) {
   return NextResponse.json({
@@ -18,12 +23,16 @@ function reply(text: string, opts: { public?: boolean; blocks?: unknown[] } = {}
 const HELP = [
   "*Office Jukebox*",
   "`/jukebox <song title and artist>` — search and queue a song",
+  "`/jukebox now` — what's playing right now",
+  "`/jukebox queue` — what's coming up next",
+  "`/jukebox remove` — take back the last song you queued (if it hasn't started)",
   "`/jukebox down` — thumbs down the song playing now (`/jukebox up` for a thumbs up)",
 ].join("\n");
 
 const ADMIN_HELP = [
   "`/jukebox skip` — skip the current song",
-  "`/jukebox off` — stop the jukebox and hand Spotify back to the host (`/jukebox on` starts it again)",
+  "`/jukebox off` — stop the jukebox and hand Spotify back to the host (`/jukebox on` starts it again; after office hours it runs for 2 hours)",
+  "`/jukebox hours` — show the office hours (change them in the site's Settings tab)",
   "`/jukebox timeout @person [minutes]` — block someone from queueing (default 60, max 1440) and remove their waiting songs",
   "`/jukebox untimeout @person` — lift a timeout",
   "`/jukebox ban @person` — block someone from queueing until you unban them",
@@ -48,9 +57,23 @@ async function handleAdmin(text: string, adminId: string, admins: Set<string>): 
     if (!(await getJukebox(room.id)).deviceId) {
       return reply("Pick the speaker device first: open the site as host and choose it in the player.");
     }
-    await turnOn(room.id, `slack:${adminId}`);
+    const { overrideUntil } = await turnOn(room.id, `slack:${adminId}`);
     await tick(room.id);
-    return reply(`▶️ <@${adminId}> switched the jukebox on.`, { public: true });
+    return reply(
+      `▶️ <@${adminId}> switched the jukebox on${overrideUntil ? ` (outside office hours, so it runs until ${formatTime(overrideUntil)})` : ""}.`,
+      { public: true }
+    );
+  }
+
+  if (lower === "hours") {
+    const room = await getOfficeRoom();
+    if (!room) return reply("No room is set up yet.");
+    const { data } = await supabaseAdmin
+      .from("rooms")
+      .select("hours_enabled, hours_start, hours_end, hours_days, hours_override_until")
+      .eq("id", room.id)
+      .maybeSingle();
+    return reply(`🕗 ${describeHours(hoursFromRow(data))}`);
   }
 
   if (lower === "skip") {
@@ -172,6 +195,36 @@ export async function POST(req: NextRequest) {
     const head =
       mine === 0 ? `Took back your vote on ${label}.` : `${mine === 1 ? "👍" : "👎"} You voted ${mine === 1 ? "up" : "down"} ${label}.`;
     return reply(`${head} Now 👍 ${up} · 👎 ${down}.`);
+  }
+
+  const word = text.toLowerCase();
+  if (word === "now" || word === "queue" || word === "next" || word === "remove" || word === "undo") {
+    const room = await getOfficeRoom();
+    if (!room) return reply("No room is set up yet.");
+
+    if (word === "remove" || word === "undo") {
+      const r = await removeOwnSong(room.id, `slack:${userId}`);
+      return reply(r.ok ? `🗑 Took *${r.track}* out of the queue.` : r.message);
+    }
+
+    if (word === "now") {
+      const np = await getNowPlaying(room.id);
+      if (np.status === "off") return reply(`⏹ The jukebox is switched off right now.${np.note ? ` ${np.note}` : ""}`);
+      if (!np.track) return reply("Nothing is playing right now.");
+      const target = await targetForCurrent(room.id);
+      const votes = target ? await tally(target, `slack:${userId}`) : null;
+      const by = np.source === "queue" && np.addedBy ? `picked by ${np.addedBy}` : "from the fill playlist";
+      return reply(
+        `${np.isPlaying ? "▶️" : "⏸"} *${np.track.name}* — ${np.track.artists} (${by})${votes ? `  👍 ${votes.up} · 👎 ${votes.down}` : ""}`
+      );
+    }
+
+    const { data: rows } = await supabaseAdmin.from("queue_items").select("*").eq("room_id", room.id);
+    const upcoming = orderUpcoming((rows ?? []) as QueueItem[]);
+    if (upcoming.length === 0) return reply("Nothing is queued, so the fill playlist is playing. Add a song with `/jukebox <song and artist>`.");
+    const lines = upcoming.slice(0, 8).map((q, i) => `${i + 1}. *${q.track_name}* — ${q.artist} (${q.added_by})`);
+    const more = upcoming.length > 8 ? `\n…and ${upcoming.length - 8} more.` : "";
+    return reply(`*Up next*\n${lines.join("\n")}${more}`);
   }
 
   if (!text || text.toLowerCase() === "help") {

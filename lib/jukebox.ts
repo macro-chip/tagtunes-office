@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabase";
 import { getHostToken, spotifyFetch } from "@/lib/hostSpotify";
 import { logActivity } from "@/lib/activity";
+import { hoursFromRow, isOpen, OVERRIDE_HOURS } from "@/lib/hours";
 
 export type JukeboxState = { enabled: boolean; deviceId: string | null; note: string | null };
 
@@ -19,9 +20,26 @@ export async function turnOff(roomId: string, note: string, by = "jukebox") {
   await logActivity({ roomId, event: "jukebox", actor: by, note });
 }
 
-export async function turnOn(roomId: string, by: string) {
-  await supabaseAdmin.from("rooms").update({ jukebox_enabled: true, last_playing_at: null, jukebox_note: null }).eq("id", roomId);
-  await logActivity({ roomId, event: "jukebox", actor: by, note: "switched on" });
+// Switching on outside office hours is allowed, but only for a couple of hours, then it switches itself off again.
+export async function turnOn(roomId: string, by: string): Promise<{ overrideUntil: string | null }> {
+  const { data: row } = await supabaseAdmin
+    .from("rooms")
+    .select("hours_enabled, hours_start, hours_end, hours_days, hours_override_until")
+    .eq("id", roomId)
+    .maybeSingle();
+  const outside = !isOpen(hoursFromRow(row));
+  const overrideUntil = outside ? new Date(Date.now() + OVERRIDE_HOURS * 3600_000).toISOString() : null;
+  await supabaseAdmin
+    .from("rooms")
+    .update({ jukebox_enabled: true, last_playing_at: null, jukebox_note: null, hours_override_until: overrideUntil })
+    .eq("id", roomId);
+  await logActivity({
+    roomId,
+    event: "jukebox",
+    actor: by,
+    note: outside ? `switched on outside office hours (runs for ${OVERRIDE_HOURS} h)` : "switched on",
+  });
+  return { overrideUntil };
 }
 
 export async function setSpeaker(roomId: string, deviceId: string) {

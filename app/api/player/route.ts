@@ -57,8 +57,8 @@ export async function POST(req: NextRequest) {
     if (!(await getJukebox(roomId)).deviceId) {
       return NextResponse.json({ error: "Pick the speaker device first." }, { status: 400 });
     }
-    await turnOn(roomId, "host");
-    return NextResponse.json(await tick(roomId));
+    const { overrideUntil } = await turnOn(roomId, "host");
+    return NextResponse.json({ ...(await tick(roomId)), overrideUntil });
   }
   let res: Response | null = null;
 

@@ -5,6 +5,7 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { createClient } from "@supabase/supabase-js";
 import { parsePlaylistId } from "@/lib/spotify";
 import { DEFAULT_MAX_PER_USER } from "@/lib/queue";
+import { parseClock } from "@/lib/hours";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await supabase
     .from("rooms")
-    .select("id, name, host_id, created_at, max_per_user, fallback_playlist_id")
+    .select("id, name, host_id, created_at, max_per_user, fallback_playlist_id, hours_enabled, hours_start, hours_end, hours_days")
     .eq("id", code.toUpperCase())
     .single();
 
@@ -46,7 +47,14 @@ export async function PATCH(req: NextRequest) {
   }
 
   const body = await req.json();
-  const update: { fallback_playlist_id?: string | null; max_per_user?: number } = {};
+  const update: {
+    fallback_playlist_id?: string | null;
+    max_per_user?: number;
+    hours_enabled?: boolean;
+    hours_start?: string;
+    hours_end?: string;
+    hours_days?: number[];
+  } = {};
 
   if (body.fallback_playlist_id !== undefined) {
     if (body.fallback_playlist_id === null || String(body.fallback_playlist_id).trim() === "") {
@@ -68,6 +76,24 @@ export async function PATCH(req: NextRequest) {
     update.max_per_user = n;
   }
 
+  if (body.hours_enabled !== undefined) update.hours_enabled = !!body.hours_enabled;
+  if (body.hours_start !== undefined || body.hours_end !== undefined) {
+    const start = parseClock(String(body.hours_start ?? ""));
+    const end = parseClock(String(body.hours_end ?? ""));
+    if (start === null || end === null || start >= end) {
+      return NextResponse.json({ error: "Use times like 08:30 and 17:30, with the finish after the start." }, { status: 400 });
+    }
+    update.hours_start = String(body.hours_start).trim().padStart(5, "0");
+    update.hours_end = String(body.hours_end).trim().padStart(5, "0");
+  }
+  if (body.hours_days !== undefined) {
+    const days: number[] = Array.isArray(body.hours_days) ? [...new Set<number>(body.hours_days.map(Number))] : [];
+    if (days.length === 0 || days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) {
+      return NextResponse.json({ error: "Pick at least one day." }, { status: 400 });
+    }
+    update.hours_days = days.sort();
+  }
+
   if (Object.keys(update).length === 0) {
     return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
   }
@@ -76,7 +102,7 @@ export async function PATCH(req: NextRequest) {
     .from("rooms")
     .update(update)
     .eq("host_id", session.user.spotifyId)
-    .select("id, max_per_user, fallback_playlist_id");
+    .select("id, max_per_user, fallback_playlist_id, hours_enabled, hours_start, hours_end, hours_days");
 
   if (error || !data || data.length === 0) {
     return NextResponse.json({ error: error?.message ?? "Room not found" }, { status: error ? 500 : 404 });

@@ -219,3 +219,27 @@ export async function setUserLimit(userId: string, limit: number | null, by: str
   }
   await logActivity({ event: "limit", userId, actor: by, note: limit === null ? "back to the room limit" : `${limit} songs` });
 }
+
+export type RemoveOwnResult = { ok: true; track: string } | { ok: false; status: number; message: string };
+
+// Lets someone take back a song of their own that hasn't started yet.
+// `itemId` picks one; without it their most recently added waiting song goes.
+export async function removeOwnSong(roomId: string, userId: string, itemId?: string): Promise<RemoveOwnResult> {
+  let q = supabaseAdmin
+    .from("queue_items")
+    .select("*")
+    .eq("room_id", roomId)
+    .eq("added_by_id", userId)
+    .eq("played", false);
+  if (itemId) q = q.eq("id", itemId);
+  const { data } = await q.order("created_at", { ascending: false }).limit(1);
+  const item = data?.[0];
+  if (!item) return { ok: false, status: 404, message: itemId ? "That song isn't yours, or it has already played." : "You don't have a song waiting." };
+  if (item.enqueued) {
+    return { ok: false, status: 409, message: `"${item.track_name}" is already lined up to play next, so it can't be taken back now.` };
+  }
+  const { error } = await supabaseAdmin.from("queue_items").delete().eq("id", item.id).eq("played", false);
+  if (error) return { ok: false, status: 500, message: "Couldn't remove the song. Try again." };
+  await logActivity(...fromQueueRows([item], "removed", { actor: userId, note: "taken back by the person who picked it" }));
+  return { ok: true, track: item.track_name };
+}

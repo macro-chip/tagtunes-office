@@ -24,6 +24,8 @@ const title = (code: string | null) => (code ? code.charAt(0) + code.slice(1).to
 export default function GuestRoom({ roomCode, queue }: Props) {
   const [tab, setTab] = useState<"queue" | "search">("queue");
   const [limit, setLimit] = useState<number | undefined>();
+  const [gone, setGone] = useState<string[]>([]);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const { data: session, status } = useSession();
   // Old work-email sessions (from before Slack-only login) no longer count: they have to sign in with Slack.
   const me =
@@ -41,7 +43,19 @@ export default function GuestRoom({ roomCode, queue }: Props) {
       .catch(() => {});
   }, [me, roomCode]);
 
-  const used = me ? queue.filter((q) => !q.played && q.added_by_id === me.userId).length : 0;
+  async function removeSong(id: string) {
+    setRemoveError(null);
+    setGone((g) => [...g, id]);
+    const res = await fetch(`/api/queue?id=${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      setGone((g) => g.filter((x) => x !== id));
+      const body = await res.json().catch(() => null);
+      setRemoveError(body?.error ?? "Couldn't remove the song. Try again.");
+    }
+  }
+
+  const visible = queue.filter((q) => !gone.includes(q.id));
+  const used = me ? visible.filter((q) => !q.played && q.added_by_id === me.userId).length : 0;
 
   return (
     <div className="mx-auto flex h-dvh w-full max-w-[1280px] flex-col">
@@ -73,18 +87,32 @@ export default function GuestRoom({ roomCode, queue }: Props) {
           <main className="grid min-h-0 flex-1 md:grid-cols-[minmax(0,1fr)_300px] md:gap-5 md:px-7 md:pb-7 lg:grid-cols-[minmax(0,1fr)_440px] lg:gap-6">
             {/* queue column */}
             <section className={`${tab === "queue" ? "flex" : "hidden"} min-h-0 flex-col gap-5 overflow-y-auto px-4 pb-4 md:flex md:px-0`}>
-              <NowPlaying np={np} votes={votes} queue={queue} meId={me.userId} />
+              <NowPlaying np={np} votes={votes} queue={visible} meId={me.userId} />
               {votes.message && <Banner tone="warn" title="Vote not saved">{votes.message}</Banner>}
+              {removeError && <Banner tone="warn" title="Couldn't take that back">{removeError}</Banner>}
               <QueueList
-                queue={queue}
+                queue={visible}
                 meId={me.userId}
-                rowAction={(item) => (
-                  <VoteButtons
-                    own={item.added_by_id === me.userId}
-                    tally={votes.data.items[item.id]}
-                    onVote={(v) => votes.vote({ queueItemId: item.id }, v)}
-                  />
-                )}
+                rowAction={(item) => {
+                  const own = item.added_by_id === me.userId;
+                  return (
+                    <div className="flex items-center gap-1.5">
+                      {own && (
+                        <button
+                          onClick={() => removeSong(item.id)}
+                          aria-label={`Take back ${item.track_name}`}
+                          title="Take back this song"
+                          className="flex h-11 w-11 items-center justify-center rounded-[10px] text-zinc-400 transition hover:bg-raised hover:text-danger-fg"
+                        >
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+                          </svg>
+                        </button>
+                      )}
+                      <VoteButtons own={own} tally={votes.data.items[item.id]} onVote={(v) => votes.vote({ queueItemId: item.id }, v)} />
+                    </div>
+                  );
+                }}
               />
             </section>
 
@@ -111,7 +139,7 @@ export default function GuestRoom({ roomCode, queue }: Props) {
                 </div>
               )}
 
-              {roomCode && <SongSearch roomId={roomCode} queue={queue} used={used} limit={limit} autoFocus={tab === "search"} />}
+              {roomCode && <SongSearch roomId={roomCode} queue={visible} used={used} limit={limit} autoFocus={tab === "search"} />}
             </section>
           </main>
 

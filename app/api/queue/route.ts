@@ -2,7 +2,7 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
-import { addTrackToQueue } from "@/lib/queue";
+import { addTrackToQueue, removeOwnSong } from "@/lib/queue";
 import { tick } from "@/lib/playback";
 import { getRequester } from "@/lib/identity";
 import { fromQueueRows, logActivity } from "@/lib/activity";
@@ -171,8 +171,18 @@ export async function DELETE(req: NextRequest) {
   }
 
   const session = await getServerSession(authOptions);
+  const requester = getRequester(session);
+  if (!requester) {
+    return NextResponse.json({ error: "Please sign in.", reason: "auth" }, { status: 401 });
+  }
+
+  // Staff can take back their own songs; only the host can remove anyone else's.
   if (!session?.user?.spotifyId) {
-    return NextResponse.json({ error: "Only the host can remove songs" }, { status: 401 });
+    const { data: own } = await supabase.from("queue_items").select("room_id").eq("id", id).maybeSingle();
+    if (!own) return NextResponse.json({ error: "That song has already gone." }, { status: 404 });
+    const removed = await removeOwnSong(own.room_id, requester.id, id);
+    if (!removed.ok) return NextResponse.json({ error: removed.message }, { status: removed.status });
+    return NextResponse.json({ success: true });
   }
 
   const { data: item } = await supabase.from("queue_items").select("*").eq("id", id).maybeSingle();

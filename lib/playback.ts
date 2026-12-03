@@ -3,7 +3,9 @@ import { getHostToken, spotifyFetch } from "@/lib/hostSpotify";
 import { orderUpcoming } from "@/lib/order";
 import type { QueueItem } from "@/types/queue";
 import { fromQueueRows, logActivity } from "@/lib/activity";
-import { turnOff } from "@/lib/jukebox";
+import { pauseIfOnSpeaker, turnOff } from "@/lib/jukebox";
+import { hoursFromRow, mayRun, describeHours } from "@/lib/hours";
+import { sendAlert } from "@/lib/alerts";
 
 type Item = QueueItem & { enqueued?: boolean | null };
 
@@ -40,14 +42,70 @@ async function markPlayed(roomId: string, id: string, startedAt?: string): Promi
 //  - the next song (fair order) is added to Spotify's own queue ahead of time, so songs change without a gap
 //  - if nothing is playing, start the next song, or the shuffled fill playlist
 export async function tick(roomId: string): Promise<TickResult> {
+  const result = await runTick(roomId);
+  await trackProblem(roomId, result).catch(() => {});
+  return result;
+}
+
+const PROBLEM_AFTER_MS = 3 * 60_000; // a problem must last this long before anyone is told
+const REALERT_MS = 60 * 60_000; // and we repeat at most once an hour
+
+// Tells the office channel once when playback has been broken for a few minutes, and again when it recovers.
+async function trackProblem(roomId: string, result: TickResult) {
+  const broken = result.status === "error" || result.status === "no-token";
+  const { data: r } = await supabaseAdmin
+    .from("rooms")
+    .select("problem, problem_since, problem_alerted_at")
+    .eq("id", roomId)
+    .maybeSingle();
+  if (!r) return;
+
+  if (!broken) {
+    if (r.problem) {
+      await supabaseAdmin.from("rooms").update({ problem: null, problem_since: null, problem_alerted_at: null }).eq("id", roomId);
+      // "off" is the jukebox being switched off, not recovering: only say it's back when it really plays again.
+      if (r.problem_alerted_at && result.status === "ok") await sendAlert("✅ The office jukebox is playing again.");
+    }
+    return;
+  }
+
+  const detail = result.status === "no-token" ? "The host's Spotify login has expired. The host needs to log in to the site again." : (result.detail ?? "Spotify is not responding.");
+  const now = Date.now();
+  const since = r.problem && r.problem_since ? new Date(r.problem_since).getTime() : now;
+  if (!r.problem) {
+    await supabaseAdmin.from("rooms").update({ problem: detail, problem_since: new Date(now).toISOString() }).eq("id", roomId);
+    return;
+  }
+  const lastAlert = r.problem_alerted_at ? new Date(r.problem_alerted_at).getTime() : 0;
+  if (now - since >= PROBLEM_AFTER_MS && now - lastAlert >= REALERT_MS) {
+    await supabaseAdmin.from("rooms").update({ problem: detail, problem_alerted_at: new Date(now).toISOString() }).eq("id", roomId);
+    await logActivity({ roomId, event: "jukebox", actor: "jukebox", note: `Playback problem: ${detail}` });
+    await sendAlert(
+      `⚠️ The office jukebox has stopped playing: ${detail}${result.status === "error" ? " Check the speaker is on and Spotify is open on it." : ""} (Admins: \`/jukebox off\` stops it.)`
+    );
+  }
+}
+
+async function runTick(roomId: string): Promise<TickResult> {
   const { data: room } = await supabaseAdmin
     .from("rooms")
-    .select("fallback_playlist_id, jukebox_enabled, speaker_device_id, last_playing_at")
+    .select(
+      "fallback_playlist_id, jukebox_enabled, speaker_device_id, last_playing_at, hours_enabled, hours_start, hours_end, hours_days, hours_override_until"
+    )
     .eq("id", roomId)
     .maybeSingle();
 
   // Switched off: do not touch the host's Spotify at all.
   if (!room?.jukebox_enabled) return { status: "off", detail: "The jukebox is switched off." };
+
+  // Outside office hours (and no admin override): stop the speaker and hand Spotify back.
+  const hours = hoursFromRow(room);
+  if (!mayRun(hours)) {
+    await pauseIfOnSpeaker(roomId).catch(() => {});
+    const note = `Office hours are over (${describeHours(hours)}), so the jukebox switched itself off.`;
+    await turnOff(roomId, note);
+    return { status: "off", detail: note };
+  }
   if (!room.speaker_device_id) return { status: "no-speaker", detail: "Pick the speaker device in the player." };
 
   const token = await getHostToken(roomId);
