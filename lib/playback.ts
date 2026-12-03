@@ -2,17 +2,20 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { getHostToken, spotifyFetch } from "@/lib/hostSpotify";
 import { orderUpcoming } from "@/lib/order";
 import type { QueueItem } from "@/types/queue";
+import { fromQueueRows, logActivity } from "@/lib/activity";
+import { turnOff } from "@/lib/jukebox";
 
 type Item = QueueItem & { enqueued?: boolean | null };
 
 export type TickResult = {
-  status: "ok" | "no-token" | "no-device" | "idle" | "error";
+  status: "ok" | "no-token" | "no-device" | "no-speaker" | "off" | "idle" | "error";
   action?: string;
   detail?: string;
 };
 
 // Moves a song that has started playing to the end of the position range, so played songs stay in play order.
-async function markPlayed(roomId: string, id: string): Promise<number> {
+// `startedAt` is when the song really started (the tick can notice up to a minute late).
+async function markPlayed(roomId: string, id: string, startedAt?: string): Promise<number> {
   const { data: top } = await supabaseAdmin
     .from("queue_items")
     .select("position")
@@ -21,16 +24,15 @@ async function markPlayed(roomId: string, id: string): Promise<number> {
     .limit(1)
     .maybeSingle();
   const position = (top?.position ?? 0) + 1000;
-  await supabaseAdmin.from("queue_items").update({ played: true, enqueued: false, position }).eq("id", id);
+  // Only the call that flips played=false -> true logs, so overlapping ticks can't double count.
+  const { data: changed } = await supabaseAdmin
+    .from("queue_items")
+    .update({ played: true, enqueued: false, position })
+    .eq("id", id)
+    .eq("played", false)
+    .select("*");
+  await logActivity(...fromQueueRows(changed ?? [], "played", { at: startedAt }));
   return position;
-}
-
-async function pickDevice(token: string): Promise<string | null> {
-  const res = await spotifyFetch(token, "/me/player/devices");
-  if (!res.ok) return null;
-  const { devices } = await res.json();
-  if (!devices?.length) return null;
-  return (devices.find((d: { is_active: boolean }) => d.is_active) ?? devices[0]).id;
 }
 
 // One pass of the jukebox brain. Safe to call as often as you like.
@@ -38,14 +40,18 @@ async function pickDevice(token: string): Promise<string | null> {
 //  - the next song (fair order) is added to Spotify's own queue ahead of time, so songs change without a gap
 //  - if nothing is playing, start the next song, or the shuffled fill playlist
 export async function tick(roomId: string): Promise<TickResult> {
-  const token = await getHostToken(roomId);
-  if (!token) return { status: "no-token", detail: "The host needs to log in again." };
-
   const { data: room } = await supabaseAdmin
     .from("rooms")
-    .select("fallback_playlist_id")
+    .select("fallback_playlist_id, jukebox_enabled, speaker_device_id, last_playing_at")
     .eq("id", roomId)
     .maybeSingle();
+
+  // Switched off: do not touch the host's Spotify at all.
+  if (!room?.jukebox_enabled) return { status: "off", detail: "The jukebox is switched off." };
+  if (!room.speaker_device_id) return { status: "no-speaker", detail: "Pick the speaker device in the player." };
+
+  const token = await getHostToken(roomId);
+  if (!token) return { status: "no-token", detail: "The host needs to log in again." };
   const { data: rows } = await supabaseAdmin.from("queue_items").select("*").eq("room_id", roomId);
   const items = (rows ?? []) as Item[];
 
@@ -53,11 +59,30 @@ export async function tick(roomId: string): Promise<TickResult> {
   const state = stateRes.status === 200 ? await stateRes.json() : null;
   const current = state?.item ?? null;
 
+  // Hand back as soon as someone takes Spotify elsewhere or the speaker is stopped/disconnected,
+  // so the jukebox never grabs the host's personal listening.
+  const onSpeaker = state?.device?.id === room.speaker_device_id;
+  const recentlyPlaying = !!room.last_playing_at && Date.now() - new Date(room.last_playing_at).getTime() < 30 * 60_000;
+  if (state?.device && !onSpeaker) {
+    const note = `Handed back: Spotify moved to ${state.device.name}, so the jukebox switched itself off.`;
+    await turnOff(roomId, note);
+    return { status: "off", detail: note };
+  }
+  if (!state?.device && recentlyPlaying) {
+    const note = "Handed back: the speaker was disconnected or stopped, so the jukebox switched itself off.";
+    await turnOff(roomId, note);
+    return { status: "off", detail: note };
+  }
+  if (state?.is_playing) {
+    await supabaseAdmin.from("rooms").update({ last_playing_at: new Date().toISOString() }).eq("id", roomId);
+  }
+
   // 1. Whatever is playing now has started, so it's "played".
   if (current) {
     const hit = items.find((i) => !i.played && i.track_uri === current.uri);
     if (hit) {
-      hit.position = await markPlayed(roomId, hit.id);
+      const startedAt = new Date(Date.now() - (state?.progress_ms ?? 0)).toISOString();
+      hit.position = await markPlayed(roomId, hit.id, startedAt);
       hit.played = true;
       hit.enqueued = false;
     }
@@ -72,10 +97,8 @@ export async function tick(roomId: string): Promise<TickResult> {
     const target = waiting ?? next;
     if (!target && !room?.fallback_playlist_id) return { status: "idle" };
 
-    const deviceId: string | null = state?.device?.id ?? (await pickDevice(token));
-    if (!deviceId) {
-      return { status: "no-device", detail: "Open the Spotify app on the speaker device." };
-    }
+    // Only ever the chosen speaker, never whatever device happens to be active.
+    const deviceId = room.speaker_device_id;
 
     if (target) {
       const r = await spotifyFetch(token, `/me/player/play?device_id=${deviceId}`, {
@@ -84,6 +107,7 @@ export async function tick(roomId: string): Promise<TickResult> {
       });
       if (!r.ok) return { status: "error", detail: `Spotify play failed (${r.status})` };
       await markPlayed(roomId, target.id);
+      await supabaseAdmin.from("rooms").update({ last_playing_at: new Date().toISOString() }).eq("id", roomId);
       return { status: "ok", action: `started ${target.track_name}` };
     }
 
@@ -93,6 +117,7 @@ export async function tick(roomId: string): Promise<TickResult> {
       body: JSON.stringify({ context_uri: `spotify:playlist:${room!.fallback_playlist_id}` }),
     });
     if (!r.ok) return { status: "error", detail: `Spotify play failed (${r.status})` };
+    await supabaseAdmin.from("rooms").update({ last_playing_at: new Date().toISOString() }).eq("id", roomId);
     return { status: "ok", action: "started fill playlist" };
   }
 
@@ -122,9 +147,37 @@ export async function tick(roomId: string): Promise<TickResult> {
 }
 
 // Skips whatever is playing right now.
-export async function skipCurrent(roomId: string): Promise<boolean> {
+export async function skipCurrent(roomId: string, by?: string): Promise<boolean> {
+  const { data: room } = await supabaseAdmin.from("rooms").select("jukebox_enabled").eq("id", roomId).maybeSingle();
+  if (!room?.jukebox_enabled) return false;
   const token = await getHostToken(roomId);
   if (!token) return false;
+
+  // Note who picked the song being skipped, for the history.
+  const stateRes = await spotifyFetch(token, "/me/player");
+  const current = stateRes.status === 200 ? (await stateRes.json())?.item : null;
+
   const r = await spotifyFetch(token, "/me/player/next", { method: "POST" });
+  if (r.ok && current) {
+    const { data: picked } = await supabaseAdmin
+      .from("queue_items")
+      .select("*")
+      .eq("room_id", roomId)
+      .eq("track_uri", current.uri)
+      .eq("played", true)
+      .order("position", { ascending: false })
+      .limit(1);
+    if (picked?.length) await logActivity(...fromQueueRows(picked, "skipped", { actor: by ?? "host" }));
+    else
+      await logActivity({
+        roomId,
+        event: "skipped",
+        trackUri: current.uri,
+        trackName: current.name,
+        artist: current.artists?.map((a: { name: string }) => a.name).join(", "),
+        actor: by ?? "host",
+        note: "fill playlist",
+      });
+  }
   return r.ok;
 }

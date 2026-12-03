@@ -10,22 +10,11 @@ export type SearchTrack = {
   album: { images: Array<{ url: string }> };
 };
 
-// Stable per-device id so the per-person limit can't be dodged by renaming yourself.
-function getClientId(): string {
-  let id = localStorage.getItem("tagtunes_client_id");
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem("tagtunes_client_id", id);
-  }
-  return id;
-}
-
 type Props = {
   roomId: string;
-  addedBy?: string;
 };
 
-export default function SongSearch({ roomId, addedBy = "Guest" }: Props) {
+export default function SongSearch({ roomId }: Props) {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchTrack[]>([]);
   const [searching, setSearching] = useState(false);
@@ -57,8 +46,6 @@ export default function SongSearch({ roomId, addedBy = "Guest" }: Props) {
         track_uri: track.uri,
         track_name: track.name,
         artist: track.artists.map(a => a.name).join(", "),
-        added_by: addedBy,
-        added_by_id: getClientId(),
         album_image: track.album.images[0]?.url ?? null,
       }),
     });

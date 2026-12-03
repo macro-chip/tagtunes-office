@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 
 type Device = { id: string; name: string; type: string; is_active: boolean };
 type PlayerData = {
-  status: "ok" | "no-token" | "no-device";
+  status: "ok" | "no-token" | "no-device" | "off";
+  jukebox?: { enabled: boolean; deviceId: string | null; note: string | null };
   isPlaying?: boolean;
   volume?: number | null;
   device?: string | null;
@@ -47,8 +48,37 @@ export default function HostPlayer() {
 
   const btn = "flex-1 bg-zinc-800 hover:bg-zinc-700 transition rounded-full py-3 text-sm font-medium";
 
+  const on = !!data?.jukebox?.enabled;
+  const speaker = data?.devices.find((d) => d.id === data.jukebox?.deviceId);
+
   return (
     <div className="mt-4">
+      <div className={`rounded-2xl p-4 mb-4 border ${on ? "border-green-500/40 bg-green-500/5" : "border-zinc-700 bg-zinc-900"}`}>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">{on ? "Jukebox is ON" : "Jukebox is OFF"}</p>
+            <p className="text-xs text-zinc-400">
+              {on
+                ? `Controlling only ${speaker?.name ?? "the speaker device"}. It switches itself off if you play Spotify somewhere else or disconnect.`
+                : "Your Spotify is untouched. Nothing is played, queued or skipped on it."}
+            </p>
+          </div>
+          <button
+            disabled={!on && !data?.jukebox?.deviceId}
+            onClick={() => act(on ? "jukebox_off" : "jukebox_on")}
+            className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold disabled:opacity-40 ${
+              on ? "bg-zinc-800 hover:bg-zinc-700 text-white" : "bg-green-500 hover:bg-green-400 text-black"
+            }`}
+          >
+            {on ? "Turn off" : "Start jukebox"}
+          </button>
+        </div>
+        {!on && !data?.jukebox?.deviceId && (
+          <p className="text-xs text-zinc-500 mt-2">Choose the speaker device below first.</p>
+        )}
+        {data?.jukebox?.note && !on && <p className="text-xs text-amber-400 mt-2">{data.jukebox.note}</p>}
+      </div>
+
       {data?.status === "no-token" && (
         <p className="text-sm text-red-400 mb-3">Spotify login expired. Log out and log back in.</p>
       )}
@@ -57,7 +87,7 @@ export default function HostPlayer() {
         <label className="block text-xs text-zinc-500 mb-1">Speaker device</label>
         {data && data.devices.length > 0 ? (
           <select
-            value={data.devices.find((d) => d.is_active)?.id ?? ""}
+            value={data.jukebox?.deviceId ?? ""}
             onChange={(e) => e.target.value && act("device", e.target.value)}
             className="w-full bg-zinc-900 border border-zinc-700 rounded-full px-4 py-2 text-sm outline-none focus:border-green-500"
           >
@@ -75,6 +105,7 @@ export default function HostPlayer() {
         )}
       </div>
 
+      {on && (<>
       <div className="flex gap-3">
         <button className={btn} onClick={() => act("previous")}>⏮ Prev</button>
         <button
@@ -100,6 +131,7 @@ export default function HostPlayer() {
         />
         <span className="text-zinc-400 text-sm tabular-nums w-8 text-right">{volume}</span>
       </div>
+      </>)}
 
       {error && <p className="text-sm text-red-400 mt-3">{error}</p>}
     </div>

@@ -1,10 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { signOut, useSession } from "next-auth/react";
 import { QueueItem } from "@/types/queue";
 import SongSearch from "@/app/components/SongSearch";
 import QueueList from "@/app/components/QueueList";
 import NowPlaying from "@/app/components/NowPlaying";
+import GuestSignIn from "@/app/components/GuestSignIn";
+import VoteButtons from "@/app/components/VoteButtons";
+import { useVotes } from "@/hooks/useVotes";
 
 type Props = {
   roomCode: string | null;
@@ -14,31 +18,13 @@ type Props = {
 
 export default function GuestRoom({ roomCode, queue, hostName }: Props) {
   const [activeTab, setActiveTab] = useState<"search" | "queue">("queue");
-  const [voteItems, setVoteItems] = useState<Record<string, boolean>>({});
-  const [guestName, setGuestName] = useState(() =>
-    typeof window !== "undefined" ? (localStorage.getItem("tagtunes_guest_name") ?? "") : ""
-  );
-
-  function handleNameBlur() {
-    if (guestName.trim()) {
-      localStorage.setItem("tagtunes_guest_name", guestName.trim());
-    }
-  }
-
-  async function onToggleVote(item: QueueItem) {
-    setVoteItems((prev) => ({
-      ...prev,
-      [item.id]: !prev[item.id],
-    }));
-    const voteChange = voteItems[item.id] ? -1 : 1;
-    await fetch("/api/queue", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: item.id,
-        new_votes: item.votes + voteChange,}),
-    });
-  }
+  const { data: session, status } = useSession();
+  // Old work-email sessions (from before Slack-only login) no longer count: they have to sign in with Slack.
+  const me =
+    session?.user?.userId && (session.user.provider === "slack" || session.user.provider === "spotify")
+      ? session.user
+      : null;
+  const votes = useVotes(roomCode, !!me);
 
   return (
     <div className="min-h-screen bg-black text-white flex flex-col items-center px-6 py-8">
@@ -47,15 +33,21 @@ export default function GuestRoom({ roomCode, queue, hostName }: Props) {
         <h1 className="text-5xl font-bold tracking-tight mb-1">{roomCode}</h1>
         <p className="text-zinc-400 text-sm mb-6">Hosted by {hostName}</p>
 
-        <div className="flex items-center gap-2 mb-6">
-          <input
-            value={guestName}
-            onChange={(e) => setGuestName(e.target.value)}
-            onBlur={handleNameBlur}
-            placeholder="Your name"
-            className="bg-zinc-900 text-white text-sm rounded-full px-4 py-2 outline-none focus:ring-1 focus:ring-zinc-600 w-40 placeholder:text-zinc-600"
-          />
-        </div>
+        {status === "loading" && <p className="text-zinc-500 text-sm">Loading…</p>}
+
+        {status !== "loading" && !me && <GuestSignIn />}
+
+        {me && (
+          <p className="text-sm text-zinc-400 mb-6">
+            Signed in as <span className="text-white">{me.name}</span> ·{" "}
+            <button onClick={() => signOut({ redirect: false })} className="underline hover:text-white">
+              Not you?
+            </button>
+          </p>
+        )}
+
+        {me && (
+          <>
 
         <div className="flex bg-zinc-900 rounded-full p-1 mb-6">
           <button
@@ -76,29 +68,24 @@ export default function GuestRoom({ roomCode, queue, hostName }: Props) {
           </button>
         </div>
 
-        {activeTab === "search" && roomCode && <SongSearch roomId={roomCode} addedBy={guestName} />}
+        {activeTab === "search" && roomCode && <SongSearch roomId={roomCode} />}
 
         {activeTab === "queue" && (
           <>
-          <NowPlaying roomCode={roomCode ?? ""} />
+          <NowPlaying roomCode={roomCode ?? ""} votes={votes} />
+          {votes.message && <p className="text-sm text-red-400 mb-3">{votes.message}</p>}
           <QueueList
             queue={queue}
             rowAction={(item) => (
-              <button
-                className={`
-                  flex items-center gap-1 text-xs border
-                  border-zinc-700 hover:border-green-500 hover:text-green-500
-                  transition rounded-full px-3 py-1.5          
-                  ${voteItems[item.id]
-                    ? "border-green-500 text-green-500 bg-green-500/10"
-                    : "border-zinc-700 hover:border-green-500 hover:text-green-500"}
-                `}
-                onClick={async () => onToggleVote(item)}
-              >
-                👍 {item.votes}
-              </button>
+              <VoteButtons
+                tally={votes.data.items[item.id]}
+                disabled={item.added_by_id === me.userId}
+                onVote={(v) => votes.vote({ queueItemId: item.id }, v)}
+              />
             )}
           />
+          </>
+        )}
           </>
         )}
       </div>

@@ -1,22 +1,27 @@
-import NextAuth from "next-auth";
-import { JWT } from "next-auth/jwt";
+import { DefaultSession } from "next-auth";
 
 declare module "next-auth" {
   interface Session {
-    accessToken: string;
+    accessToken?: string;
     error?: string;
     user: {
-      spotifyId: string;
+      // Who this person is everywhere in the app: "slack:U123" or "spotify:<id>"
+      userId?: string;
+      provider?: "spotify" | "slack";
+      // Only set when logged in with Spotify (the host)
+      spotifyId?: string;
     } & DefaultSession["user"];
   }
 }
 
 declare module "next-auth/jwt" {
   interface JWT {
-    accessToken: string;
-    refreshToken: string;
-    accessTokenExpires: number;
-    spotifyId: string;
+    provider?: "spotify" | "slack";
+    userId?: string;
+    accessToken?: string;
+    refreshToken?: string;
+    accessTokenExpires?: number;
+    spotifyId?: string;
     error?: string;
   }
 }

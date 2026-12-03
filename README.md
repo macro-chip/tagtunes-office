@@ -79,3 +79,4 @@ CREATE POLICY "public read queue_items" ON queue_items FOR SELECT USING (true);
 - **Slack `/jukebox <song>`:** shows 5 results with buttons; the pick is queued and announced in the channel. Create the app from `slack-app-manifest.yml`, then set `SLACK_SIGNING_SECRET`.
 - Search uses an app-level Spotify token, so it doesn't break when the host's own token expires.
 - Run `supabase/migrations/*.sql` in the Supabase SQL editor before deploying.
+- **Guest sign-in (required):** guests must sign in before they can search, queue or vote, with Slack ("Sign in with Slack", limited to the workspace in `SLACK_TEAM_ID`). Their name and identity come from the login, never from the request. A Slack sign-in uses the same user id as the `/jukebox` command, so limits and timeouts apply the same everywhere. Add `https://<your-host>/api/auth/callback/slack` as a redirect URL in the Slack app.

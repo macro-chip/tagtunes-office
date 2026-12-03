@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 type Props = { roomCode: string };
@@ -80,6 +81,9 @@ export default function HostSettings({ roomCode }: Props) {
           <span className={`text-sm ${message.ok ? "text-green-500" : "text-red-400"}`}>{message.text}</span>
         )}
       </div>
+      <Link href="/report" className="text-sm text-zinc-400 underline hover:text-white">
+        Play history report (who queued what, CSV for HR)
+      </Link>
     </div>
   );
 }

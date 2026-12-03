@@ -4,6 +4,8 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { addTrackToQueue } from "@/lib/queue";
 import { tick } from "@/lib/playback";
+import { getRequester } from "@/lib/identity";
+import { fromQueueRows, logActivity } from "@/lib/activity";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -33,13 +35,18 @@ export async function GET(req: NextRequest) {
 
 // POST /api/queue — add a song
 export async function POST(req: NextRequest) {
-  const { room_id, track_uri, track_name, artist, added_by, added_by_id, album_image } = await req.json();
+  // Everyone must be signed in; who they are comes from the login, not from the request.
+  const session = await getServerSession(authOptions);
+  const requester = getRequester(session);
+  if (!requester) {
+    return NextResponse.json({ error: "Please sign in to queue songs.", reason: "auth" }, { status: 401 });
+  }
+
+  const { room_id, track_uri, track_name, artist, album_image } = await req.json();
 
   if (!room_id || !track_uri || !track_name || !artist) {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
   }
-
-  const session = await getServerSession(authOptions);
 
   // Limit + duplicate checks live in addTrackToQueue (the host is exempt from the limit).
   const result = await addTrackToQueue({
@@ -48,8 +55,8 @@ export async function POST(req: NextRequest) {
     trackName: track_name,
     artist,
     albumImage: album_image,
-    addedBy: added_by,
-    addedById: added_by_id ?? `name:${added_by || "Guest"}`,
+    addedBy: requester.name,
+    addedById: requester.id,
     requesterSpotifyId: session?.user?.spotifyId,
   });
 
@@ -62,15 +69,24 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH /api/queue — reorder a song (fractional indexing)
-// Body: { id, above_position, below_position, new_votes, new_played }
+// Body: { id, above_position, below_position, new_played }  (votes now go through /api/votes)
 // Don't pass above_position to move to top, don't pass for below_position to move to bottom
 // Don't pass both to not move.
-// Don't pass new_votes or new_played if not updating
+// Don't pass new_played if not updating
 export async function PATCH(req: NextRequest) {
-  const { id, above_position, below_position, new_votes, new_played } = await req.json();
+  const { id, above_position, below_position, new_played } = await req.json();
 
   if (!id) {
     return NextResponse.json({ error: "Missing item id" }, { status: 400 });
+  }
+
+  const patchSession = await getServerSession(authOptions);
+  if (!getRequester(patchSession)) {
+    return NextResponse.json({ error: "Please sign in.", reason: "auth" }, { status: 401 });
+  }
+  const movesOrPlays = above_position !== undefined || below_position !== undefined || new_played !== undefined;
+  if (movesOrPlays && !patchSession?.user?.spotifyId) {
+    return NextResponse.json({ error: "Only the host can do that." }, { status: 403 });
   }
 
   let newPosition;
@@ -104,7 +120,6 @@ export async function PATCH(req: NextRequest) {
   }
 
   const updateJson = {
-    ...(new_votes !== undefined && { votes: new_votes}),
     ...(newPosition !== undefined && { position: newPosition }),
     ...(new_played !== undefined && { played: new_played }),
   };
@@ -140,6 +155,8 @@ export async function DELETE(req: NextRequest) {
     if (!targetRoom || targetRoom.host_id !== hostSession.user.spotifyId) {
       return NextResponse.json({ error: "Only the host can reset the queue" }, { status: 403 });
     }
+    const { data: waiting } = await supabase.from("queue_items").select("*").eq("room_id", roomToReset).eq("played", false);
+    await logActivity(...fromQueueRows(waiting ?? [], "removed", { actor: "host", note: "queue reset" }));
     const { error: resetError } = await supabase.from("queue_items").delete().eq("room_id", roomToReset);
     if (resetError) {
       return NextResponse.json({ error: resetError.message }, { status: 500 });
@@ -158,7 +175,7 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: "Only the host can remove songs" }, { status: 401 });
   }
 
-  const { data: item } = await supabase.from("queue_items").select("room_id").eq("id", id).maybeSingle();
+  const { data: item } = await supabase.from("queue_items").select("*").eq("id", id).maybeSingle();
   const { data: room } = item
     ? await supabase.from("rooms").select("host_id").eq("id", item.room_id).maybeSingle()
     : { data: null };
@@ -167,6 +184,7 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: "Only the host can remove songs" }, { status: 403 });
   }
 
+  if (item && !item.played) await logActivity(...fromQueueRows([item], "removed", { actor: "host" }));
   const { error } = await supabase
     .from("queue_items")
     .delete()

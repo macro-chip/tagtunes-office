@@ -6,7 +6,10 @@ import SongSearch from "@/app/components/SongSearch";
 import QueueList from "@/app/components/QueueList";
 import HostSettings from "@/app/components/HostSettings";
 import HostPlayer from "@/app/components/HostPlayer";
+import HostPeople from "@/app/components/HostPeople";
 import NowPlaying from "@/app/components/NowPlaying";
+import VoteButtons from "@/app/components/VoteButtons";
+import { useVotes } from "@/hooks/useVotes";
 
 type Props = {
   roomCode: string | null;
@@ -15,8 +18,9 @@ type Props = {
 };
 
 export default function HostRoom({ roomCode, queue, hostName }: Props) {
-  const [activeTab, setActiveTab] = useState<"queue" | "search" | "settings">("queue");
+  const [activeTab, setActiveTab] = useState<"queue" | "search" | "people" | "settings">("queue");
   const [confirmReset, setConfirmReset] = useState(false);
+  const votes = useVotes(roomCode, !!roomCode);
 
   async function onResetQueue() {
     if (!confirmReset) {
@@ -53,23 +57,26 @@ export default function HostRoom({ roomCode, queue, hostName }: Props) {
         <div className="flex bg-zinc-900 rounded-full p-1 mb-6">
           {tab("search", "Search")}
           {tab("queue", "Queue")}
+          {tab("people", "People")}
           {tab("settings", "Settings")}
         </div>
 
+        {activeTab === "people" && <HostPeople />}
+
         {activeTab === "settings" && <HostSettings roomCode={roomCode ?? ""} />}
 
-        {activeTab === "search" && <SongSearch roomId={roomCode ?? ""} addedBy={hostName ?? "Host"} />}
+        {activeTab === "search" && <SongSearch roomId={roomCode ?? ""} />}
 
         {activeTab === "queue" && (
           <div>
-            <NowPlaying roomCode={roomCode ?? ""} />
+            <NowPlaying roomCode={roomCode ?? ""} votes={votes} />
 
             <div className="bg-zinc-900 rounded-2xl p-4 mb-4">
               <QueueList
                 queue={queue}
                 rowAction={(item) => (
                   <div className="flex gap-x-4">
-                    <p className="border border-zinc-700 rounded-full py-2 px-3">👍 {item.votes}</p>
+                    <VoteButtons tally={votes.data.items[item.id]} onVote={(v) => votes.vote({ queueItemId: item.id }, v)} />
                     <button
                       className="flex items-center gap-1 text-xs border border-zinc-700 hover:border-red-500 hover:text-red-500 transition rounded-full px-3 py-1.5"
                       onClick={() => onDeleteItem(item)}

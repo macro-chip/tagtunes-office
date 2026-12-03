@@ -13,7 +13,7 @@ export default function Landing({ onHostAction, onGuestAction, hostName }: Props
         <div className="text-5xl mb-6">🎵</div>
         <h1 className="text-4xl font-bold tracking-tight mb-2">TagTunes</h1>
         <p className="text-zinc-400 mb-10">
-          Host a room. Let your guests pick the music.
+          Everyone in the office picks the music. Sign in with Slack to join.
         </p>
         <p className="text-zinc-600 text-sm">Spotify Premium required to host</p>
         <button

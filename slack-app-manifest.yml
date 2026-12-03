@@ -13,6 +13,8 @@ features:
       usage_hint: song title and artist
       should_escape: true
 oauth_config:
+  redirect_urls:
+    - https://tagtunes-office.vercel.app/api/auth/callback/slack
   scopes:
     bot:
       - commands

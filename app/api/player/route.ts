@@ -4,7 +4,8 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { supabaseAdmin } from "@/lib/supabase";
 import { getHostToken, spotifyFetch } from "@/lib/hostSpotify";
 import { getNowPlaying } from "@/lib/nowPlaying";
-import { tick } from "@/lib/playback";
+import { skipCurrent, tick } from "@/lib/playback";
+import { getJukebox, pauseIfOnSpeaker, setSpeaker, turnOff, turnOn } from "@/lib/jukebox";
 
 async function hostRoomId(): Promise<string | null> {
   const session = await getServerSession(authOptions);
@@ -30,20 +31,35 @@ export async function GET() {
     const res = await spotifyFetch(token, "/me/player/devices");
     if (res.ok) devices = (await res.json()).devices ?? [];
   }
-  return NextResponse.json({ ...nowPlaying, devices });
+  return NextResponse.json({ ...nowPlaying, devices, jukebox: await getJukebox(roomId) });
 }
 
-// POST /api/player — { action: "play" | "pause" | "next" | "previous" | "volume" | "device", value? } (host only)
+// POST /api/player — { action: "play" | "pause" | "next" | "previous" | "volume" | "device" | "jukebox_on" | "jukebox_off", value? } (host only)
 export async function POST(req: NextRequest) {
   const roomId = await hostRoomId();
   if (!roomId) return NextResponse.json({ error: "Only the host can do this" }, { status: 401 });
+
+  const { action, value } = await req.json();
+
+  // Turning the jukebox off must work even if the Spotify login has expired.
+  if (action === "jukebox_off") {
+    await pauseIfOnSpeaker(roomId).catch(() => {});
+    await turnOff(roomId, "Switched off by the host.", "host");
+    return NextResponse.json({ success: true });
+  }
 
   const token = await getHostToken(roomId);
   if (!token) {
     return NextResponse.json({ error: "Spotify login expired. Log out and back in." }, { status: 401 });
   }
 
-  const { action, value } = await req.json();
+  if (action === "jukebox_on") {
+    if (!(await getJukebox(roomId)).deviceId) {
+      return NextResponse.json({ error: "Pick the speaker device first." }, { status: 400 });
+    }
+    await turnOn(roomId, "host");
+    return NextResponse.json(await tick(roomId));
+  }
   let res: Response | null = null;
 
   switch (action) {
@@ -57,8 +73,7 @@ export async function POST(req: NextRequest) {
       res = await spotifyFetch(token, "/me/player/pause", { method: "PUT" });
       break;
     case "next":
-      res = await spotifyFetch(token, "/me/player/next", { method: "POST" });
-      break;
+      return NextResponse.json({ ok: await skipCurrent(roomId, "host") });
     case "previous":
       res = await spotifyFetch(token, "/me/player/previous", { method: "POST" });
       break;
@@ -70,6 +85,7 @@ export async function POST(req: NextRequest) {
       );
       break;
     case "device":
+      await setSpeaker(roomId, String(value));
       res = await spotifyFetch(token, "/me/player", {
         method: "PUT",
         body: JSON.stringify({ device_ids: [String(value)], play: false }),

@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import VoteButtons from "@/app/components/VoteButtons";
+import type { VotesApi } from "@/hooks/useVotes";
 
 type NowPlayingData = {
-  status: "ok" | "no-token" | "no-device";
+  status: "ok" | "no-token" | "no-device" | "off";
+  note?: string | null;
   isPlaying?: boolean;
   track: { name: string; artists: string; image: string | null } | null;
   source?: "queue" | "fill";
@@ -11,7 +14,7 @@ type NowPlayingData = {
 };
 
 // Shows whatever is really playing, including songs from the fill playlist.
-export default function NowPlaying({ roomCode }: { roomCode: string }) {
+export default function NowPlaying({ roomCode, votes }: { roomCode: string; votes?: VotesApi }) {
   const [np, setNp] = useState<NowPlayingData | null>(null);
 
   useEffect(() => {
@@ -34,7 +37,9 @@ export default function NowPlaying({ roomCode }: { roomCode: string }) {
 
   if (!np.track) {
     const msg =
-      np.status === "no-token"
+      np.status === "off"
+        ? "The jukebox is switched off right now. Songs can't be added until the host turns it on."
+        : np.status === "no-token"
         ? "The host needs to log in again to start the music."
         : np.status === "no-device"
           ? "Waiting for the speaker. Open Spotify on the speaker device."
@@ -59,6 +64,9 @@ export default function NowPlaying({ roomCode }: { roomCode: string }) {
           {np.track.artists} · {np.source === "queue" ? `picked by ${np.addedBy ?? "someone"}` : "fill playlist"}
         </p>
       </div>
+      {votes && (
+        <VoteButtons tally={votes.data.current ?? undefined} onVote={(v) => votes.vote({ current: true }, v)} />
+      )}
     </div>
   );
 }
