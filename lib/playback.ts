@@ -176,26 +176,17 @@ async function runTick(roomId: string): Promise<TickResult> {
     return { status: "ok", action: "started a fill song" };
   }
 
-  // 3. Something is playing. If people have songs waiting: line up exactly one in Spotify's queue,
-  //    and if the fill playlist is what's playing, skip it so their song goes first.
+  // 3. Something is playing. If people have songs waiting, line up exactly one in Spotify's queue so it
+  //    starts when the current song ends. A fill song is never cut short for a queued one.
   if (next || waiting) {
-    let queuedNow: string | null = null;
     if (next && !waiting) {
       const r = await spotifyFetch(token, `/me/player/queue?uri=${encodeURIComponent(next.track_uri)}`, {
         method: "POST",
       });
       if (!r.ok) return { status: "error", detail: `Spotify queue failed (${r.status})` };
       await supabaseAdmin.from("queue_items").update({ enqueued: true }).eq("id", next.id);
-      queuedNow = next.track_name;
+      return { status: "ok", action: `queued next: ${next.track_name}` };
     }
-
-    const lastPlayed = items.filter((i) => i.played).sort((a, b) => b.position - a.position)[0];
-    const playingFromQueue = !!lastPlayed && lastPlayed.track_uri === current.uri;
-    if (!playingFromQueue && state.is_playing) {
-      await spotifyFetch(token, "/me/player/next", { method: "POST" });
-      return { status: "ok", action: "skipped a fill song so a queued song plays" };
-    }
-    if (queuedNow) return { status: "ok", action: `queued next: ${queuedNow}` };
     return { status: "ok" };
   }
 
