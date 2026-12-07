@@ -6,6 +6,7 @@ import { fromQueueRows, logActivity } from "@/lib/activity";
 import { pauseIfOnSpeaker, turnOff } from "@/lib/jukebox";
 import { hoursFromRow, mayRun, describeHours } from "@/lib/hours";
 import { sendAlert } from "@/lib/alerts";
+import { getFillTracks, pickFillTrack } from "@/lib/fillPlaylist";
 
 type Item = QueueItem & { enqueued?: boolean | null };
 
@@ -169,14 +170,10 @@ async function runTick(roomId: string): Promise<TickResult> {
       return { status: "ok", action: `started ${target.track_name}` };
     }
 
-    await spotifyFetch(token, `/me/player/shuffle?state=true&device_id=${deviceId}`, { method: "PUT" });
-    const r = await spotifyFetch(token, `/me/player/play?device_id=${deviceId}`, {
-      method: "PUT",
-      body: JSON.stringify({ context_uri: `spotify:playlist:${room!.fallback_playlist_id}` }),
-    });
-    if (!r.ok) return { status: "error", detail: `Spotify play failed (${r.status})` };
-    await supabaseAdmin.from("rooms").update({ last_playing_at: new Date().toISOString() }).eq("id", roomId);
-    return { status: "ok", action: "started fill playlist" };
+    // Play one chosen track from the fill playlist, never the playlist as a context.
+    const fill = await startFillTrack(roomId, token, deviceId, room.fallback_playlist_id, current?.uri);
+    if (fill.status !== "ok") return fill;
+    return { status: "ok", action: "started a fill song" };
   }
 
   // 3. Something is playing. If people have songs waiting: line up exactly one in Spotify's queue,
@@ -199,8 +196,46 @@ async function runTick(roomId: string): Promise<TickResult> {
       return { status: "ok", action: "skipped a fill song so a queued song plays" };
     }
     if (queuedNow) return { status: "ok", action: `queued next: ${queuedNow}` };
+    return { status: "ok" };
   }
 
+  // 4. Nothing queued. Whatever is playing must be a queue pick or a fill playlist song. If it's neither
+  //    (Spotify autoplay, an old playlist, something left on the speaker), replace it with a fill song.
+  if (current && state?.is_playing && room.fallback_playlist_id) {
+    const lastPlayed = items.filter((i) => i.played).sort((a, b) => b.position - a.position)[0];
+    const fromQueue = !!lastPlayed && lastPlayed.track_uri === current.uri;
+    if (!fromQueue) {
+      const uris = await getFillTracks(token, room.fallback_playlist_id);
+      const inFill = !!uris && (uris.includes(current.uri) || (!!current.linked_from?.uri && uris.includes(current.linked_from.uri)));
+      if (uris && !inFill) {
+        const fill = await startFillTrack(roomId, token, room.speaker_device_id, room.fallback_playlist_id, current.uri);
+        if (fill.status !== "ok") return fill;
+        return { status: "ok", action: `replaced ${current.name}, which isn't in the fill playlist` };
+      }
+    }
+  }
+
+  return { status: "ok" };
+}
+
+// Starts one random song from the fill playlist on the speaker.
+async function startFillTrack(
+  roomId: string,
+  token: string,
+  deviceId: string,
+  playlistId: string,
+  currentUri?: string | null
+): Promise<TickResult> {
+  const uris = await getFillTracks(token, playlistId);
+  if (!uris) return { status: "error", detail: "Couldn't read the fill playlist from Spotify." };
+  const uri = pickFillTrack(roomId, uris, currentUri);
+  if (!uri) return { status: "error", detail: "The fill playlist has no playable songs." };
+  const r = await spotifyFetch(token, `/me/player/play?device_id=${deviceId}`, {
+    method: "PUT",
+    body: JSON.stringify({ uris: [uri] }),
+  });
+  if (!r.ok) return { status: "error", detail: `Spotify play failed (${r.status})` };
+  await supabaseAdmin.from("rooms").update({ last_playing_at: new Date().toISOString() }).eq("id", roomId);
   return { status: "ok" };
 }
 
