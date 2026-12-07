@@ -197,7 +197,12 @@ async function runTick(roomId: string): Promise<TickResult> {
     const fromQueue = !!lastPlayed && lastPlayed.track_uri === current.uri;
     if (!fromQueue) {
       const uris = await getFillTracks(token, room.fallback_playlist_id);
-      const inFill = !!uris && (uris.includes(current.uri) || (!!current.linked_from?.uri && uris.includes(current.linked_from.uri)));
+      // Don't fail silently: if we can't read the playlist we can't tell what belongs in it.
+      if (!uris) {
+        console.error("fill playlist unreadable", room.fallback_playlist_id);
+        return { status: "error", detail: "Couldn't read the fill playlist from Spotify (the host may need to log in again), so stray songs can't be replaced." };
+      }
+      const inFill =!!uris && (uris.includes(current.uri) || (!!current.linked_from?.uri && uris.includes(current.linked_from.uri)));
       if (uris && !inFill) {
         const fill = await startFillTrack(roomId, token, room.speaker_device_id, room.fallback_playlist_id, current.uri);
         if (fill.status !== "ok") return fill;
