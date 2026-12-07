@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { supabaseAdmin } from "@/lib/supabase";
 import { isOfficeHost } from "@/lib/hostAuth";
+import { getExplicitFlags } from "@/lib/spotify";
 
 type Log = {
   id: string;
@@ -10,6 +11,7 @@ type Log = {
   event: string;
   user_id: string | null;
   user_name: string | null;
+  track_uri: string | null;
   track_name: string | null;
   artist: string | null;
   actor: string | null;
@@ -45,7 +47,7 @@ export async function GET(req: NextRequest) {
 
   let q = supabaseAdmin
     .from("activity_log")
-    .select("id, at, event, user_id, user_name, track_name, artist, actor, note")
+    .select("id, at, event, user_id, user_name, track_uri, track_name, artist, actor, note")
     .gte("at", from.toISOString())
     .lte("at", to.toISOString())
     .order("at", { ascending: false })
@@ -135,7 +137,52 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // "Wrapped": a year-in-music style summary of what was played (for one person, or everyone).
+  const played = events.filter((e) => e.event === "played");
+  const tally = (keys: string[]) => {
+    const m = new Map<string, number>();
+    for (const k of keys) if (k) m.set(k, (m.get(k) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  };
+  const songKey = (e: { track_name: string | null; artist: string | null }) => `${e.track_name ?? ""}\u0000${e.artist ?? ""}`;
+  const topSongs = tally(played.map(songKey)).slice(0, 10).map(([k, plays]) => {
+    const [song, artist] = k.split("\u0000");
+    return { song, artist, plays };
+  });
+  const topArtists = tally(played.flatMap((e) => (e.artist ?? "").split(", "))).slice(0, 10).map(([artist, plays]) => ({ artist, plays }));
+  const parts = (iso: string) => {
+    const f = new Intl.DateTimeFormat("en-NZ", { timeZone: "Pacific/Auckland", weekday: "long", hour: "numeric", hourCycle: "h23" }).formatToParts(new Date(iso));
+    return { weekday: f.find((x) => x.type === "weekday")?.value ?? "", hour: Number(f.find((x) => x.type === "hour")?.value ?? 0) };
+  };
+  const when = played.map((e) => parts(e.at));
+  const byWeekday = tally(when.map((w) => w.weekday));
+  const byHour = tally(when.map((w) => String(w.hour)));
+  const playedUris = [...new Set(played.map((e) => e.track_uri).filter((u): u is string => !!u))].slice(0, 200);
+  const flags = await getExplicitFlags(playedUris);
+  const explicitPlays = played.filter((e) => e.track_uri && flags[e.track_uri]).length;
+  const explicitKnown = played.filter((e) => e.track_uri && e.track_uri in flags).length;
+  const queuedCount = events.filter((e) => e.event === "queued").length;
+  const wrapped = {
+    plays: played.length,
+    queued: queuedCount,
+    uniqueSongs: new Set(played.map(songKey)).size,
+    uniqueArtists: new Set(played.flatMap((e) => (e.artist ?? "").split(", ")).filter(Boolean)).size,
+    topSongs,
+    topArtists,
+    busiestDay: byWeekday[0] ? { name: byWeekday[0][0], plays: byWeekday[0][1] } : null,
+    busiestHour: byHour[0] ? { hour: Number(byHour[0][0]), plays: byHour[0][1] } : null,
+    up: songVotes.reduce((n, s) => n + s.up, 0),
+    down: songVotes.reduce((n, s) => n + s.down, 0),
+    bestRated: [...songVotes].filter((s) => s.up > 0).sort((a, b) => b.up - b.down - (a.up - a.down))[0] ?? null,
+    explicitPlays,
+    explicitKnown,
+    firstPlay: played.length ? played[played.length - 1].when : null,
+    lastPlay: played.length ? played[0].when : null,
+  };
+
   return NextResponse.json({
+    wrapped,
+    explicitUris: Object.keys(flags).filter((u) => flags[u]),
     songVotes,
     events,
     people: [...byPerson.values()].sort((a, b) => b.skipped + b.removed + b.timeouts - (a.skipped + a.removed + a.timeouts) || b.played - a.played),

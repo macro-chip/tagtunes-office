@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Art from "@/app/components/ui/Art";
 import Banner from "@/app/components/ui/Banner";
 import Quota from "@/app/components/ui/Quota";
+import ExplicitTag from "@/app/components/ui/ExplicitTag";
 import type { QueueItem } from "@/types/queue";
 
 export type SearchTrack = {
@@ -12,6 +13,7 @@ export type SearchTrack = {
   artists: Array<{ name: string }>;
   uri: string;
   album: { images: Array<{ url: string }> };
+  explicit?: boolean;
 };
 
 type Props = {
@@ -155,7 +157,10 @@ export default function SongSearch({ roomId, queue = [], used, limit, autoFocus 
               <li key={t.id} className="grid grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-3 border-t border-white/[0.06] py-2 first:border-t-0 md:grid-cols-[48px_minmax(0,1fr)_auto]">
                 <Art src={t.album.images[0]?.url} seed={t.name} className="h-[52px] w-[52px] rounded-[10px] md:h-12 md:w-12 md:rounded-lg" />
                 <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="truncate text-[15px] font-medium">{t.name}</span>
+                  <span className="flex items-center gap-1.5 text-[15px] font-medium">
+                    <span className="truncate">{t.name}</span>
+                    {t.explicit && <ExplicitTag />}
+                  </span>
                   <span className="truncate text-[13px] text-zinc-400">{t.artists.map((a) => a.name).join(", ")}</span>
                 </div>
                 {isAdded ? (

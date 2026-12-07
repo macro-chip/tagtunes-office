@@ -9,6 +9,8 @@ import HostPlayer from "@/app/components/HostPlayer";
 import HostPeople from "@/app/components/HostPeople";
 import Art from "@/app/components/ui/Art";
 import { useVotes } from "@/hooks/useVotes";
+import { useExplicit } from "@/hooks/useExplicit";
+import ExplicitTag from "@/app/components/ui/ExplicitTag";
 
 type Props = {
   roomCode: string | null;
@@ -27,6 +29,10 @@ const Icons: Record<Tab, React.ReactNode> = {
   settings: <><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></>,
 };
 
+const ReportIcon = (
+  <><path d="M5 20V10M12 20V4M19 20v-7" /></>
+);
+
 const LABELS: Array<[Tab, string]> = [
   ["queue", "Queue"],
   ["search", "Search"],
@@ -39,6 +45,7 @@ export default function HostRoom({ roomCode, queue, hostName }: Props) {
   const [armed, setArmed] = useState(false);
   const votes = useVotes(roomCode, !!roomCode);
   const upNext = queue.filter((q) => !q.played);
+  const explicit = useExplicit(upNext.map((q) => q.track_uri));
 
   async function onResetQueue() {
     if (!armed) {
@@ -72,10 +79,16 @@ export default function HostRoom({ roomCode, queue, hostName }: Props) {
               {label}
             </button>
           ))}
+          <Link
+            href="/report"
+            className="flex h-9 items-center gap-1.5 rounded-[9px] px-4 text-sm text-zinc-400 transition hover:text-zinc-200"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">{ReportIcon}</svg>
+            Report
+          </Link>
         </div>
 
         <span className="flex-1" />
-        <Link href="/report" className="text-sm text-accent-fg hover:underline">Report ↗</Link>
         {hostName && <span className="hidden text-sm text-zinc-400 sm:inline">{hostName}</span>}
       </header>
 
@@ -117,7 +130,10 @@ export default function HostRoom({ roomCode, queue, hostName }: Props) {
                         <span className="font-mono text-[13px] text-zinc-400">{i + 1}</span>
                         <Art src={item.album_image} seed={item.track_name} className="h-12 w-12 rounded-lg" />
                         <div className="flex min-w-0 flex-col">
-                          <span className="truncate text-[15px] font-medium">{item.track_name}</span>
+                          <span className="flex items-center gap-1.5 text-[15px] font-medium">
+                            <span className="truncate">{item.track_name}</span>
+                            {explicit.has(item.track_uri) && <ExplicitTag />}
+                          </span>
                           <span className="truncate text-[13px] text-zinc-400">{item.artist} · picked by {item.added_by}</span>
                           <span className="text-[12px] text-zinc-500 sm:hidden">▲ {t?.up ?? 0} ▼ {t?.down ?? 0}</span>
                         </div>
@@ -164,7 +180,7 @@ export default function HostRoom({ roomCode, queue, hostName }: Props) {
         )}
       </main>
 
-      <nav className="grid shrink-0 grid-cols-4 border-t border-white/[0.08] bg-bg/90 px-2 pt-1.5 backdrop-blur pb-safe md:hidden" aria-label="Host sections">
+      <nav className="grid shrink-0 grid-cols-5 border-t border-white/[0.08] bg-bg/90 px-2 pt-1.5 backdrop-blur pb-safe md:hidden" aria-label="Host sections">
         {LABELS.map(([k, label]) => (
           <button
             key={k}
@@ -178,6 +194,10 @@ export default function HostRoom({ roomCode, queue, hostName }: Props) {
             {label}
           </button>
         ))}
+        <Link href="/report" className="flex h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] text-zinc-400">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">{ReportIcon}</svg>
+          Report
+        </Link>
       </nav>
     </div>
   );

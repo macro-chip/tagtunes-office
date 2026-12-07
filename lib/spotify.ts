@@ -7,6 +7,7 @@ export type SpotifyTrack = {
   uri: string;
   artists: Array<{ name: string }>;
   album: { images: Array<{ url: string }> };
+  explicit?: boolean;
 };
 
 let cached: { token: string; expires: number } | null = null;
@@ -53,4 +54,32 @@ export function parsePlaylistId(input: string): string | null {
   const match =
     trimmed.match(/playlist[/:]([A-Za-z0-9]{22})/) ?? trimmed.match(/^([A-Za-z0-9]{22})$/);
   return match ? match[1] : null;
+}
+
+// Spotify's own "explicit" mark for each track URI. Best effort: a URI missing from the result is unknown, not clean.
+const explicitCache = new Map<string, boolean>();
+
+export async function getExplicitFlags(uris: string[]): Promise<Record<string, boolean>> {
+  const ids = [...new Set(uris.map((u) => u.match(/^spotify:track:([A-Za-z0-9]{22})$/)?.[1]).filter((x): x is string => !!x))];
+  const missing = ids.filter((id) => !explicitCache.has(id));
+  if (missing.length > 0) {
+    try {
+      const token = await getAppToken();
+      const market = process.env.SPOTIFY_MARKET ?? "NZ";
+      for (let i = 0; i < missing.length; i += 50) {
+        const chunk = missing.slice(i, i + 50);
+        const res = await fetch(`https://api.spotify.com/v1/tracks?ids=${chunk.join(",")}&market=${market}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) break;
+        const data = await res.json();
+        for (const t of data.tracks ?? []) if (t?.id) explicitCache.set(t.id, !!t.explicit);
+      }
+    } catch (err) {
+      console.error("explicit lookup failed", err);
+    }
+  }
+  const out: Record<string, boolean> = {};
+  for (const id of ids) if (explicitCache.has(id)) out[`spotify:track:${id}`] = explicitCache.get(id)!;
+  return out;
 }
