@@ -10,6 +10,8 @@ declare module "next-auth" {
       provider?: "spotify" | "slack";
       // Only set when logged in with Spotify (the host)
       spotifyId?: string;
+      // Set when the host has connected their Slack account (userId is then their Slack id)
+      slackLinked?: boolean;
     } & DefaultSession["user"];
   }
 }
@@ -22,6 +24,8 @@ declare module "next-auth/jwt" {
     refreshToken?: string;
     accessTokenExpires?: number;
     spotifyId?: string;
+    slackUserId?: string;
+    slackName?: string;
     error?: string;
   }
 }

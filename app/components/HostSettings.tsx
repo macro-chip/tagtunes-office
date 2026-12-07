@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
 
 type Props = { roomCode: string };
 
 const card = "flex flex-col gap-2.5 rounded-[20px] border border-white/[0.08] bg-surface p-4";
 
 export default function HostSettings({ roomCode }: Props) {
+  const { data: session } = useSession();
   const [playlist, setPlaylist] = useState("");
   const [maxPerUser, setMaxPerUser] = useState(10);
   const [saving, setSaving] = useState<"playlist" | "limit" | "hours" | null>(null);
@@ -143,6 +145,23 @@ export default function HostSettings({ roomCode }: Props) {
       </section>
 
       {message && <p role="status" className={`px-1 text-sm ${message.ok ? "text-accent-fg" : "text-danger-fg"}`}>{message.text}</p>}
+
+      <section className={card}>
+        <h3 className="text-base font-semibold">Your Slack account</h3>
+        {session?.user?.slackLinked ? (
+          <>
+            <p className="text-sm leading-snug text-zinc-400">Connected as <span className="text-zinc-100">{session.user.name}</span>. Songs you queue here use your Slack name and your Slack song limit and history.</p>
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- a full redirect to Slack, not a page */}
+            <a href="/api/link-slack?unlink=1" className="flex h-12 items-center justify-center rounded-xl border border-line text-[15px] font-semibold text-zinc-300 transition hover:bg-raised">Disconnect Slack</a>
+          </>
+        ) : (
+          <>
+            <p className="text-sm leading-snug text-zinc-400">Connect your Slack so songs you queue from this screen show your Slack name, the same as when you use /jukebox. No second tab needed.</p>
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- a full redirect to Slack, not a page */}
+            <a href="/api/link-slack" className="flex h-12 items-center justify-center rounded-xl bg-accent text-[15px] font-semibold text-[#052e16] transition hover:bg-accent-fg">Connect Slack</a>
+          </>
+        )}
+      </section>
 
       <Link href="/report" className="flex items-center justify-between rounded-[20px] border border-white/[0.08] bg-surface p-4 transition hover:bg-raised">
         <span className="flex flex-col gap-1">

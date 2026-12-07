@@ -114,6 +114,8 @@ export const authOptions: NextAuthOptions = {
       session.user.userId = token.userId;
       session.user.provider = token.provider;
       session.user.spotifyId = token.spotifyId;
+      session.user.slackLinked = !!token.slackUserId;
+      if (token.slackName) session.user.name = token.slackName;
       session.accessToken = token.accessToken;
       if (token.error) {
         session.error = token.error;
