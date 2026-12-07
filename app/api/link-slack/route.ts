@@ -29,8 +29,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Only the host can connect Slack. Log in as host first." }, { status: 403 });
   }
   const token = await getToken({ req });
-  if (!token || token.provider !== "spotify") {
-    return NextResponse.json({ error: "Log in as host first." }, { status: 403 });
+  // Older host sessions have no `provider` field, so go by the Spotify id, which only a host login has.
+  if (!token) {
+    return NextResponse.json({ error: "Couldn't read your login cookie. Log out, log in as host again, then retry." }, { status: 403 });
+  }
+  if (!token.spotifyId) {
+    return NextResponse.json({ error: "This login isn't a host login. Log in as host with Spotify first." }, { status: 403 });
   }
 
   const p = req.nextUrl.searchParams;
@@ -48,7 +52,7 @@ export async function GET(req: NextRequest) {
     const { slackUserId, slackName, ...rest } = token!;
     void slackUserId;
     void slackName;
-    return save({ ...rest, userId: `spotify:${token!.spotifyId}` });
+    return save({ ...rest, provider: "spotify", userId: `spotify:${token!.spotifyId}` });
   }
 
   // Step 1: off to Slack.
@@ -96,5 +100,5 @@ export async function GET(req: NextRequest) {
   const team = process.env.SLACK_TEAM_ID;
   if (team && info["https://slack.com/team_id"] !== team) return done(req, "failed");
 
-  return save({ ...token!, slackUserId: `slack:${slackId}`, slackName: info.name ?? undefined, userId: `slack:${slackId}` });
+  return save({ ...token!, provider: "spotify", slackUserId: `slack:${slackId}`, slackName: info.name ?? undefined, userId: `slack:${slackId}` });
 }

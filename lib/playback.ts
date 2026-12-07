@@ -7,6 +7,7 @@ import { pauseIfOnSpeaker, turnOff } from "@/lib/jukebox";
 import { hoursFromRow, mayRun, describeHours } from "@/lib/hours";
 import { sendAlert } from "@/lib/alerts";
 import { getFillTracks, pickFillTrack } from "@/lib/fillPlaylist";
+import { clearNowPlayingCache } from "@/lib/nowPlaying";
 
 type Item = QueueItem & { enqueued?: boolean | null };
 
@@ -235,9 +236,13 @@ async function startFillTrack(
   return { status: "ok" };
 }
 
-// Skips whatever is playing right now.
+// Skips whatever is playing right now and starts the next thing straight away (no wait for the next tick).
 export async function skipCurrent(roomId: string, by?: string): Promise<boolean> {
-  const { data: room } = await supabaseAdmin.from("rooms").select("jukebox_enabled").eq("id", roomId).maybeSingle();
+  const { data: room } = await supabaseAdmin
+    .from("rooms")
+    .select("jukebox_enabled, speaker_device_id, fallback_playlist_id")
+    .eq("id", roomId)
+    .maybeSingle();
   if (!room?.jukebox_enabled) return false;
   const token = await getHostToken(roomId);
   if (!token) return false;
@@ -246,7 +251,29 @@ export async function skipCurrent(roomId: string, by?: string): Promise<boolean>
   const stateRes = await spotifyFetch(token, "/me/player");
   const current = stateRes.status === 200 ? (await stateRes.json())?.item : null;
 
-  const r = await spotifyFetch(token, "/me/player/next", { method: "POST" });
+  // What comes next: a song already lined up in Spotify's queue (Spotify's own "next" plays it), else the
+  // next person's pick, else a fill song. Fill songs play one at a time, so Spotify has no "next" for them.
+  const { data: rows } = await supabaseAdmin.from("queue_items").select("*").eq("room_id", roomId);
+  const items = (rows ?? []) as Item[];
+  const waiting = items.find((i) => !i.played && i.enqueued);
+  const next = waiting ? undefined : orderUpcoming(items)[0];
+
+  let ok: boolean;
+  if (!waiting && room.speaker_device_id && next) {
+    const r = await spotifyFetch(token, `/me/player/play?device_id=${room.speaker_device_id}`, {
+      method: "PUT",
+      body: JSON.stringify({ uris: [next.track_uri] }),
+    });
+    ok = r.ok;
+    if (ok) await markPlayed(roomId, next.id);
+  } else if (!waiting && room.speaker_device_id && room.fallback_playlist_id) {
+    ok = (await startFillTrack(roomId, token, room.speaker_device_id, room.fallback_playlist_id, current?.uri)).status === "ok";
+  } else {
+    ok = (await spotifyFetch(token, "/me/player/next", { method: "POST" })).ok;
+  }
+  clearNowPlayingCache(roomId);
+
+  const r = { ok };
   if (r.ok && current) {
     const { data: picked } = await supabaseAdmin
       .from("queue_items")

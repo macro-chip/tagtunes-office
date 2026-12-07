@@ -29,11 +29,19 @@ const icon = {
   play: <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z" /></svg>,
 };
 
+const Spinner = () => (
+  <svg className="animate-spin" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+    <path d="M12 3a9 9 0 1 0 9 9" />
+  </svg>
+);
+
 // Host controls for the Spotify app on the speaker device (Spotify Connect), plus the jukebox on/off switch.
 export default function HostPlayer({ votes }: { votes?: VotesApi }) {
   const [data, setData] = useState<PlayerData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [volume, setVolume] = useState(50);
+  const [skipping, setSkipping] = useState(false);
+  const [skippedNote, setSkippedNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/player");
@@ -61,6 +69,44 @@ export default function HostPlayer({ votes }: { votes?: VotesApi }) {
     const body = await res.json().catch(() => null);
     setError(res.ok ? (body?.status === "no-device" ? body.detail : null) : (body?.error ?? "That didn't work."));
     load();
+  }
+
+  // Skip: show it working straight away, then confirm once the new song is really playing.
+  async function skip() {
+    if (skipping) return;
+    const before = data?.track?.name ?? null;
+    setSkipping(true);
+    setSkippedNote(null);
+    setError(null);
+    try {
+      const res = await fetch("/api/player", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "next" }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || body?.ok === false) {
+        setError(body?.error ?? "Couldn't skip. Is the speaker on?");
+        return;
+      }
+      // Spotify takes a moment to report the new song.
+      for (let i = 0; i < 8; i++) {
+        const r = await fetch("/api/player");
+        if (r.ok) {
+          const d: PlayerData = await r.json();
+          setData(d);
+          if (d.track && d.track.name !== before) {
+            setSkippedNote(`Skipped. Now playing ${d.track.name}`);
+            return;
+          }
+        }
+        await new Promise((ok) => setTimeout(ok, 700));
+      }
+      setSkippedNote("Skipped");
+    } finally {
+      setSkipping(false);
+      setTimeout(() => setSkippedNote(null), 3500);
+    }
   }
 
   const on = !!data?.jukebox?.enabled;
@@ -121,8 +167,8 @@ export default function HostPlayer({ votes }: { votes?: VotesApi }) {
           <>
             <div className="grid grid-cols-[56px_minmax(0,1fr)_56px] items-center gap-3 lg:grid-cols-1">
               <Art src={t?.image} seed={t?.name} className="h-14 w-14 rounded-[10px] lg:h-auto lg:w-full lg:aspect-square lg:rounded-[20px]" />
-              <div className="flex min-w-0 flex-col lg:gap-0.5">
-                <span className="truncate text-[15px] font-semibold lg:font-display lg:text-[26px] lg:font-extrabold lg:leading-tight">{t?.name ?? "Nothing playing"}</span>
+              <div key={t?.name} className={`flex min-w-0 animate-[track-in_300ms_ease-out] flex-col transition-opacity lg:gap-0.5 ${skipping ? "opacity-40" : ""}`}>
+                <span className="truncate text-[15px] font-semibold lg:font-display lg:text-[26px] lg:font-extrabold lg:leading-tight">{skipping ? "Skipping…" : (t?.name ?? "Nothing playing")}</span>
                 {t && <span className="truncate text-[13px] text-zinc-400 lg:text-[15px] lg:text-zinc-300">{t.artists}</span>}
                 {t && (
                   <span className="truncate text-[13px] text-zinc-400">
@@ -146,12 +192,12 @@ export default function HostPlayer({ votes }: { votes?: VotesApi }) {
               <button aria-label={data?.isPlaying ? "Pause" : "Play"} onClick={() => act(data?.isPlaying ? "pause" : "play")} className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-50 text-bg">
                 {data?.isPlaying ? icon.pause : icon.play}
               </button>
-              <button aria-label="Next" onClick={() => act("next")} className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-300 hover:bg-raised">{icon.next}</button>
+              <button aria-label="Next" onClick={skip} disabled={skipping} aria-busy={skipping} className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-300 transition active:scale-90 hover:bg-raised disabled:opacity-70">{skipping ? <Spinner /> : icon.next}</button>
             </div>
 
             <div className="grid grid-cols-[44px_44px_minmax(0,1fr)] items-center gap-1.5 lg:flex lg:gap-2.5 lg:text-zinc-400">
               <button aria-label="Previous" onClick={() => act("previous")} className="flex h-11 w-11 items-center justify-center rounded-xl bg-raised text-zinc-300 lg:hidden">{icon.prev}</button>
-              <button aria-label="Next" onClick={() => act("next")} className="flex h-11 w-11 items-center justify-center rounded-xl bg-raised text-zinc-300 lg:hidden">{icon.next}</button>
+              <button aria-label="Next" onClick={skip} disabled={skipping} aria-busy={skipping} className="flex h-11 w-11 items-center justify-center rounded-xl bg-raised text-zinc-300 transition active:scale-90 disabled:opacity-70 lg:hidden">{skipping ? <Spinner /> : icon.next}</button>
               <div className="flex min-w-0 items-center gap-2.5 lg:flex-1">
                 <span aria-hidden="true" className="hidden lg:inline">{volume === 0 ? "🔇" : "🔊"}</span>
                 <input
@@ -192,6 +238,7 @@ export default function HostPlayer({ votes }: { votes?: VotesApi }) {
           )}
         </label>
 
+        {skippedNote && <p role="status" className="animate-[track-in_300ms_ease-out] text-sm text-accent-fg">✓ {skippedNote}</p>}
         {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
       </div>
     </div>

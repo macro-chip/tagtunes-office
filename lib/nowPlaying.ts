@@ -20,6 +20,11 @@ export type NowPlaying = {
 // Cached briefly so many guests polling doesn't hammer Spotify.
 const cache = new Map<string, { at: number; value: NowPlaying }>();
 
+// Forget the cached answer, e.g. right after a skip, so the next read shows the new song.
+export function clearNowPlayingCache(roomId: string) {
+  cache.delete(roomId);
+}
+
 export async function getNowPlaying(roomId: string): Promise<NowPlaying> {
   // Off means no Spotify calls at all.
   const jb = await getJukebox(roomId);
