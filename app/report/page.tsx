@@ -26,7 +26,9 @@ type Wrapped = {
   lastPlay: string | null;
 };
 
-const day = (d: Date) => d.toISOString().slice(0, 10);
+// Dates are office-local (New Zealand). toISOString() is UTC, which is a day behind NZ in the morning and
+// made "today" stop at the previous day, hiding the newest events.
+const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Pacific/Auckland" });
 const ago = (days: number) => day(new Date(Date.now() - days * 864e5));
 const hourLabel = (h: number) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? "am" : "pm"}`;
 
@@ -173,7 +175,7 @@ export default function ReportPage() {
             {roster.map((p) => <option key={p.user_id} value={p.user_id}>{p.name}</option>)}
           </select>
         </label>
-        {loading && <span className="pb-2 text-sm text-zinc-400">Loading…</span>}
+        <button onClick={load} disabled={loading} className="flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-[#052e16] hover:bg-accent-fg disabled:opacity-60">{loading ? "Refreshing…" : "Refresh"}</button>
         <span className="flex-1" />
         <a href={`/api/report?${qs()}&format=csv`} className="flex h-10 items-center rounded-lg bg-zinc-800 px-4 text-sm hover:bg-zinc-700">Download CSV</a>
       </div>
