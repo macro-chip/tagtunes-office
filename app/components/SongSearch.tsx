@@ -41,6 +41,8 @@ export default function SongSearch({ roomId, queue = [], used, limit, autoFocus 
   const [searched, setSearched] = useState(false);
   const [addingId, setAddingId] = useState<string | null>(null);
   const [added, setAdded] = useState<Set<string>>(new Set());
+  // The one result whose Spotify player is open. It plays in this person's own browser, never on the office speaker.
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const [error, setError] = useState<{ title: string; text: string } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -163,19 +165,44 @@ export default function SongSearch({ roomId, queue = [], used, limit, autoFocus 
                   </span>
                   <span className="truncate text-[13px] text-zinc-400">{t.artists.map((a) => a.name).join(", ")}</span>
                 </div>
-                {isAdded ? (
-                  <span className="flex h-11 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-sm font-semibold text-[#052e16]">✓ Added</span>
-                ) : isQueued ? (
-                  <span className="flex h-11 items-center rounded-xl border border-line px-3 text-[13px] text-zinc-400">In queue</span>
-                ) : (
+                <div className="flex items-center gap-1.5">
                   <button
-                    onClick={() => add(t)}
-                    disabled={addingId === t.id || full}
-                    title={full ? `You already have ${limit} songs waiting` : undefined}
-                    className="flex h-11 items-center gap-1.5 rounded-xl border border-accent-fg/40 px-3.5 text-sm font-semibold text-accent-fg transition hover:bg-accent-fg/10 disabled:opacity-40"
+                    onClick={() => setPreviewId(previewId === t.id ? null : t.id)}
+                    aria-pressed={previewId === t.id}
+                    aria-label={previewId === t.id ? `Close preview of ${t.name}` : `Preview ${t.name}`}
+                    title="Listen on your own device first. The office speaker isn't affected."
+                    className={`flex h-11 w-11 items-center justify-center rounded-xl border text-sm transition ${previewId === t.id ? "border-accent-fg bg-accent-fg/15 text-accent-fg" : "border-line text-zinc-300 hover:bg-raised"}`}
                   >
-                    {addingId === t.id ? "Adding…" : "+ Add"}
+                    {previewId === t.id ? "✕" : "▶"}
                   </button>
+                  {isAdded ? (
+                    <span className="flex h-11 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-sm font-semibold text-[#052e16]">✓ Added</span>
+                  ) : isQueued ? (
+                    <span className="flex h-11 items-center rounded-xl border border-line px-3 text-[13px] text-zinc-400">In queue</span>
+                  ) : (
+                    <button
+                      onClick={() => add(t)}
+                      disabled={addingId === t.id || full}
+                      title={full ? `You already have ${limit} songs waiting` : undefined}
+                      className="flex h-11 items-center gap-1.5 rounded-xl border border-accent-fg/40 px-3.5 text-sm font-semibold text-accent-fg transition hover:bg-accent-fg/10 disabled:opacity-40"
+                    >
+                      {addingId === t.id ? "Adding…" : "+ Add"}
+                    </button>
+                  )}
+                </div>
+                {previewId === t.id && (
+                  <div className="col-span-full pb-1">
+                    <iframe
+                      title={`Preview of ${t.name}`}
+                      src={`https://open.spotify.com/embed/track/${t.id}?theme=0`}
+                      width="100%"
+                      height="80"
+                      allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                      loading="lazy"
+                      className="rounded-xl border-0"
+                    />
+                    <p className="px-1 pt-1 text-xs text-zinc-500">Plays on your own device only, not the office speaker.</p>
+                  </div>
                 )}
               </li>
             );
